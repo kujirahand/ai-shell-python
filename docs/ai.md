@@ -2,16 +2,41 @@
 
 [READMEへ戻る](../README.md)
 
+## プロバイダーとモデルを選ぶ
+
+ホームフォルダに `~/.myshell-ai.ini` を作り、`[ai]` に `provider` と `model` を指定します。`ai`、`why`、`improve` は同じ設定を使います。次の例ではAnthropicを選び、`YOUR_MODEL_ID` を利用するモデルIDに置き換えます。
+
+```ini
+[ai]
+provider = anthropic
+model = YOUR_MODEL_ID
+```
+
+設定ファイルがない場合は、`openai` の `gpt-6-luna` を使います。設定は最初にAIへ問い合わせるときに読み込みます。起動中に編集した場合は、シェルを再起動すると反映されます。
+
 ## APIキーを設定する
 
-起動前に環境変数 `OPENAI_API_KEY` を設定します。macOSのzshなどでは、次の例の `YOUR_API_KEY` を自分のキーに置き換えます。
+クラウドのAIを使うには、選んだプロバイダーのAPIキーを起動前に環境変数に設定する必要があります。
+
+| `provider` の値 | APIキーの環境変数 |
+|---|---|
+| `openai` | `OPENAI_API_KEY` |
+| `anthropic`（`claude` も可） | `ANTHROPIC_API_KEY` |
+| `google` | `GEMINI_API_KEY`（または `GOOGLE_API_KEY`） |
+| `grok` | `XAI_API_KEY` |
+| `openrouter` | `OPENROUTER_API_KEY` |
+| `muse` | `MODEL_API_KEY` |
+
+例えばAnthropicを選んだ場合は、macOSのzshなどで次のように設定して起動します。`YOUR_API_KEY` は自分のキーに置き換えます。
 
 ```sh
-export OPENAI_API_KEY="YOUR_API_KEY"
+export ANTHROPIC_API_KEY="YOUR_API_KEY"
 uv run my_shell.py
 ```
 
-現在の実装で使うモデルは `openai:gpt-6-luna` です。AIへの問い合わせにはAPIの利用料金がかかります。通常のコマンド実行にはAPIキーは不要です。
+認証なしで動かしているOllama（`ollama`）、LM Studio（`lmstudio`）、Strata（`strata`）にも接続できます。接続先が認証を要求する場合は、それぞれ `OLLAMA_API_KEY`、`LMSTUDIO_API_KEY`、`STRATA_API_KEY` を設定します。
+
+クラウドのAIへの問い合わせには、プロバイダーの利用料金がかかる場合があります。`ls` や `cd` などの通常のコマンドはAPIキーなしで使えます。
 
 ## `ai` でコマンドを提案してもらう
 

@@ -12,7 +12,7 @@
 uv run my_shell.py
 ```
 
-起動したら `help` でコマンドを確認できます。AIを使うときは、起動前に環境変数 `OPENAI_API_KEY` を設定します。
+起動したら `help` でコマンドを確認できます。`ai`、`why`、`improve` をクラウドのAIで使うには、起動前に `OPENAI_API_KEY` または利用するプロバイダーのAPIキーを環境変数に設定してください。プロバイダーとモデルは `~/.myshell-ai.ini` で指定できます。
 
 - [起動・入力補助・設定](docs/getting-started.md)
 - [コマンド一覧・ファイル操作・パイプ](docs/commands.md)

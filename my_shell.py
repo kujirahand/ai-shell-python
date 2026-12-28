@@ -53,6 +53,7 @@ class Shell:
     confirm は確認の入力に使う関数で、質問文を受け取り、答えの文字列を返す。
     history_path は履歴を保存するファイルで、Noneなら保存しない。
     model はAIのモデルで、Noneなら最初に使うときに作る。
+    ai_config_path はAIの設定ファイルで、Noneなら既定のモデルを使う。
     """
 
     def __init__(
@@ -60,9 +61,11 @@ class Shell:
         confirm: Callable[[str], str] = ui.ask,
         history_path: str | None = None,
         model: ai_helper.Model | None = None,
+        ai_config_path: str | None = None,
     ) -> None:
         self.confirm = confirm
         self.model = model
+        self.ai_config_path = ai_config_path
         self.running = True
         self.last_status = 0
         self.last_failure: Failure | None = None
@@ -583,7 +586,7 @@ class Shell:
         try:
             with ui.waiting("AIに問い合わせています"):
                 if self.model is None:
-                    self.model = ai_helper.create_model()
+                    self.model = ai_helper.create_model(self.ai_config_path)
                 return function(self.model, *args)
         except Exception as e:  # 通信、認証、返答の形など、どの失敗でも止まらない
             self.error(f"AIを利用できませんでした: {e}")
@@ -702,7 +705,10 @@ def main() -> int:
     # 画面の文字コードで表せないファイル名があっても、表示を失敗させない
     sys.stdout.reconfigure(errors="backslashreplace")
     home = os.path.expanduser("~")
-    shell = Shell(history_path=os.path.join(home, ".myshell_history"))
+    shell = Shell(
+        history_path=os.path.join(home, ".myshell_history"),
+        ai_config_path=os.path.join(home, ai_helper.CONFIG_FILENAME),
+    )
     shell.run_config(os.path.join(home, ".myshellrc"))
     return shell.loop()
 

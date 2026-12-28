@@ -37,4 +37,6 @@ alias ll="ls"
 alias gs="git status"
 ```
 
+AIのプロバイダーとモデルは `~/.myshell-ai.ini` で設定します。設定例とAPIキーの環境変数は [AI機能の使い方](ai.md) を参照してください。
+
 [コマンド一覧](commands.md) · [AI機能の使い方](ai.md)

@@ -3,7 +3,7 @@ import os
 import pytest
 
 import ai_helper
-from ai_helper import AIError, extract_command, find_warnings
+from ai_helper import AIError, create_model, extract_command, find_warnings
 from helpers import Confirm, FakeModel
 from my_shell import Shell
 from parser import parse
@@ -85,6 +85,50 @@ def test_warnings_see_through_aliases(home, capsys):
 
 
 # ---- ai ----
+
+
+@pytest.mark.parametrize(
+    "config_text, spec",
+    [
+        (None, "openai:gpt-6-luna"),
+        ("[ai]\nprovider = anthropic\nmodel = claude-example\n", "anthropic:claude-example"),
+        ("[ai]\nprovider = ollama\nmodel = qwen3:8b\n", "ollama:qwen3:8b"),
+    ],
+)
+def test_model_config_from_home(home, monkeypatch, config_text, spec):
+    import my_shell
+    import llm_ai_api
+
+    config = home / ".myshell-ai.ini"
+    if config_text is not None:
+        config.write_text(config_text, encoding="utf-8")
+    calls = []
+
+    def fake_llm(model_spec, *, timeout):
+        calls.append((model_spec, timeout))
+        return FakeModel("pwd")
+
+    monkeypatch.setattr(ai_helper, "create_model", create_model)
+    monkeypatch.setattr(llm_ai_api, "llm", fake_llm)
+    inputs = iter(["pwd", "ai 場所を表示して", "y", "ai もう一度表示して", "y", "exit 0"])
+    monkeypatch.setattr("builtins.input", lambda _: next(inputs))
+    assert my_shell.main() == 0
+    assert calls == [(spec, ai_helper.TIMEOUT_SECONDS)]
+
+
+@pytest.mark.parametrize(
+    "config_text",
+    ["provider = openai", "[ai]\nprovider = anthropic", "[ai]\nprovider = unknown\nmodel = example"],
+)
+def test_invalid_model_config_keeps_shell_running(home, monkeypatch, capsys, config_text):
+    config = home / ".myshell-ai.ini"
+    config.write_text(config_text, encoding="utf-8")
+    monkeypatch.setattr(ai_helper, "create_model", create_model)
+    shell = Shell(ai_config_path=str(config))
+    assert shell.run_line("ai 一覧を表示して") == 1
+    assert "AIを利用できませんでした" in capsys.readouterr().err
+    assert shell.model is None
+    assert shell.run_line("pwd") == 0
 
 
 def test_ai_runs_only_after_confirmation(home, capsys):
@@ -184,12 +228,17 @@ def test_ai_failure_keeps_shell_running(home, answer, capsys):
     assert shell.run_line("pwd") == 0
 
 
-def test_missing_api_key_is_reported(home, monkeypatch, capsys):
-    monkeypatch.undo()  # create_modelの差し替えをやめる。作るだけで通信はしない
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.chdir(home)
-    assert Shell().run_line("ai x") == 1
-    assert "AIを利用できませんでした" in capsys.readouterr().err
+@pytest.mark.parametrize(
+    "provider, key", [("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY")]
+)
+def test_missing_api_key_is_reported(home, monkeypatch, capsys, provider, key):
+    config = home / ".myshell-ai.ini"
+    config.write_text(f"[ai]\nprovider = {provider}\nmodel = example\n", encoding="utf-8")
+    monkeypatch.setattr(ai_helper, "create_model", create_model)
+    monkeypatch.delenv(key, raising=False)
+    assert Shell(ai_config_path=str(config)).run_line("ai x") == 1
+    err = capsys.readouterr().err
+    assert "AIを利用できませんでした" in err and key in err
 
 
 def test_ctrl_c_while_waiting(home):
