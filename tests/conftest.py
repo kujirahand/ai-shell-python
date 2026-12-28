@@ -1,10 +1,22 @@
-import shutil
-
 import pytest
 
 import ai_helper
 import my_shell
 from my_shell import Shell
+
+
+FEATURES = '''\
+"""テスト用のfeatures.py"""
+
+from __future__ import annotations
+
+
+def cmd_now(args: list[str]) -> str:
+    """現在の日時を表示する"""
+    from datetime import datetime
+
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+'''
 
 
 @pytest.fixture
@@ -23,9 +35,12 @@ def shell(home):
 
 @pytest.fixture(autouse=True)
 def features_path(tmp_path_factory, monkeypatch):
-    """features.pyは、一時フォルダに複製したものを使う。"""
+    """features.pyは、一時フォルダに作ったものを使う。
+
+    本体を複製すると、improveで追加したコマンドによって結果が変わってしまう。
+    """
     path = tmp_path_factory.mktemp("shell") / "features.py"
-    shutil.copy(my_shell.FEATURES_PATH, path)
+    path.write_text(FEATURES, encoding="utf-8")
     monkeypatch.setattr(my_shell, "FEATURES_PATH", str(path))
     return path
 
