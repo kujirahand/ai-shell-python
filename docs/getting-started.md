@@ -18,7 +18,7 @@ myshell: no-such-command: コマンドが見つかりません
 myshell:~/work [127]$
 ```
 
-Ctrl+Cで入力や実行中のコマンドを中断します。終了するには `exit` を入力するか、Ctrl+Dを押します。
+Ctrl+Cで入力や実行中のコマンドを中断します。終了するには `exit` または `quit` を入力するか、Ctrl+Dを押します。
 
 ## 入力補助と表示
 

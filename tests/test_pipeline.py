@@ -155,8 +155,9 @@ def test_and_runs_next_only_after_success(shell, work, capfd):
     assert "c.txt" in capfd.readouterr().out
 
 
-def test_exit_stops_the_rest(shell, work):
-    assert shell.run_line("exit 0 && mkdir d") == 0
+@pytest.mark.parametrize("command", ["exit", "quit"])
+def test_exit_stops_the_rest(shell, work, command):
+    assert shell.run_line(f"{command} 0 && mkdir d") == 0
     assert not shell.running and not (work / "d").exists()
 
 
@@ -165,7 +166,7 @@ def test_exit_stops_the_rest(shell, work):
 
 @pytest.mark.parametrize(
     "rest", ["&&", "&& ls |", "&& ls > ", "&& 'x", "&& ls $NO_SUCH_VAR", "; ls",
-             "&& cd / | ls", "&& ls | exit", "&& cd / > f"]
+             "&& cd / | ls", "&& ls | exit", "&& ls | quit", "&& quit > f", "&& cd / > f"]
 )  # fmt: skip
 def test_nothing_runs_when_line_has_an_error(shell, work, rest, capfd):
     assert shell.run_line(f"mkdir made {rest}") == 2

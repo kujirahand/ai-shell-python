@@ -14,6 +14,7 @@ import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import IO
 
 import ai_helper
@@ -86,11 +87,12 @@ class Shell:
             "why": (self._why, "why", "最後に失敗したコマンドの原因をAIが説明する"),
             "improve": (self._improve, "improve 欲しい機能", "AIが新しいコマンドを作る"),
             "undo": (self._undo, "undo", "最後にimproveで追加したコマンドを取り消す"),
-            "exit": (self._exit, "exit [終了コード]", "シェルを終了する"),
+            "exit": (partial(self._exit, "exit"), "exit [終了コード]", "シェルを終了する"),
+            "quit": (partial(self._exit, "quit"), "quit [終了コード]", "シェルを終了する"),
         }
 
         # 「|」や「>」とは組み合わせられないコマンド
-        self.standalone = {"cd", "exit", "ai", "why", "improve", "undo"}
+        self.standalone = {"cd", "exit", "quit", "ai", "why", "improve", "undo"}
         # 後ろに文章を書くコマンド。記号を解釈せず、入力をそのまま渡す
         self.takes_text = {"ai", "improve"}
         # AIに関わるコマンド。自身の失敗はwhyで調べる対象にせず、aiの提案でも使わない
@@ -130,7 +132,7 @@ class Shell:
             self.last_status = 0
             if self.run_line(line) != 0 and self.running:
                 self.error(f"設定ファイルの{number}行目が失敗しました: {line}")
-            if not self.running:  # exitが書かれていた
+            if not self.running:  # 終了コマンドが書かれていた
                 return
         self.last_status = 0
 
@@ -639,11 +641,11 @@ class Shell:
         )
         return sections
 
-    def _exit(self, args: list[str]) -> int:
+    def _exit(self, name: str, args: list[str]) -> int:
         status = self.last_status
         if args:
             if len(args) > 1 or not args[0].isdecimal() or int(args[0]) > 255:
-                return self._usage("exit")
+                return self._usage(name)
             status = int(args[0])
         self.running = False
         return status

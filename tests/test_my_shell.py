@@ -62,19 +62,23 @@ def test_cd_failure(shell, capsys):
 def test_help_lists_all_builtins(shell, capsys):
     assert shell.run_line("help") == 0
     out = capsys.readouterr().out
-    assert {"cd", "pwd", "history", "alias", "help", "exit"} <= set(shell.builtins)
+    assert {"cd", "pwd", "history", "alias", "help", "exit", "quit"} <= set(shell.builtins)
     assert all(f"  {name}" in out for name in shell.builtins)
 
 
-@pytest.mark.parametrize("line, status", [("exit", 0), ("exit 3", 3)])
-def test_exit(shell, line, status):
-    assert shell.run_line(line) == status
+@pytest.mark.parametrize("command", ["exit", "quit"])
+@pytest.mark.parametrize("args, status", [("", 7), (" 3", 3)])
+def test_exit(shell, command, args, status):
+    shell.last_status = 7
+    assert shell.run_line(command + args) == status
     assert not shell.running
 
 
-@pytest.mark.parametrize("line", ["exit abc", "exit 256", "exit 1 2"])
-def test_exit_with_bad_argument_does_not_exit(shell, line):
-    assert shell.run_line(line) == 2
+@pytest.mark.parametrize("command", ["exit", "quit"])
+@pytest.mark.parametrize("args", ["abc", "256", "1 2"])
+def test_exit_with_bad_argument_does_not_exit(shell, capsys, command, args):
+    assert shell.run_line(f"{command} {args}") == 2
+    assert f"使い方: {command} [終了コード]" in capsys.readouterr().err
     assert shell.running
 
 
