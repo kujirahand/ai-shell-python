@@ -16,6 +16,8 @@ from itertools import islice
 from pathlib import Path
 from typing import NamedTuple
 
+from ui import DELETE, Question
+
 DEFAULT_TREE_DEPTH = 3
 DEFAULT_VIEW_LINES = 20
 
@@ -137,7 +139,7 @@ def rm(args: list[str], confirm: Confirm) -> str:
     else:
         listing = "".join(f"  {target}\n" for target in targets)
         message = f"{listing}以上の{len(targets)}件を削除します。"
-    if not confirmed(confirm, message):
+    if not confirmed(confirm, message, DELETE):
         raise FilerError("削除を中止しました")
 
     messages = []
@@ -310,10 +312,10 @@ def _label(name: str, path: str) -> str:
     return name + os.sep if os.path.isdir(path) else name
 
 
-def confirmed(confirm: Confirm, message: str) -> bool:
+def confirmed(confirm: Confirm, message: str, kind: str | None = None) -> bool:
     """yかyesと答えたときだけTrueを返す。"""
     try:
-        answer = confirm(f"{message}よろしいですか? [y/N] ")
+        answer = confirm(Question(message, kind))
     except EOFError:  # Ctrl+D
         return False
     return answer.strip().lower() in ("y", "yes")
