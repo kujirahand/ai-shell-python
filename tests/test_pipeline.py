@@ -6,20 +6,10 @@ import time
 import pytest
 
 import my_shell
-from helpers import feed, python
+from helpers import Confirm, feed, python
 from my_shell import Shell
 
 UPPER = python("import sys; sys.stdout.write(sys.stdin.read().upper())")
-
-
-class Confirm:
-    def __init__(self, answer="y"):
-        self.answer = answer
-        self.messages = []
-
-    def __call__(self, message):
-        self.messages.append(message)
-        return self.answer
 
 
 @pytest.fixture

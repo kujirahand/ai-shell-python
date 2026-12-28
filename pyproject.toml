@@ -5,7 +5,9 @@ description = "AIの利用を前提にした自分専用のシェル"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
-dependencies = []
+dependencies = [
+    "llm-ai-api>=0.6.5,<0.7",
+]
 
 [dependency-groups]
 dev = ["pytest>=8"]
