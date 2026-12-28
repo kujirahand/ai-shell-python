@@ -47,8 +47,10 @@ def test_pipe_into_shell_command(shell, work, capfd):
 
 
 def test_pipe_uses_last_status(shell, capfd):
-    fail = python("import sys; sys.stderr.write('oops'); sys.exit(3)")
-    assert shell.run_line(f"{fail} | {UPPER}") == 0
+    # 入力を読まずに終わると、前のコマンドのエラーが記録に混ざることがある
+    code = "import sys; sys.stdin.read(); sys.stderr.write('oops'); sys.exit(3)"
+    fail = python(code)
+    assert shell.run_line(f"{out('x')} | {fail} | {UPPER}") == 0
     assert shell.run_line(f"{out('x')} | {fail}") == 3
     assert shell.last_failure.stderr == "oops"
     assert shell.run_line(f"ls missing | {UPPER}") == 0

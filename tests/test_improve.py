@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 import pytest
 
@@ -35,6 +36,11 @@ def test_now(shell, capsys):
     out = capsys.readouterr().out.strip()
     assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", out)
     assert shell.run_line("now > t.txt") == 0
+
+
+def test_real_features_file_can_be_loaded():
+    path = Path(my_shell.__file__).with_name("features.py")
+    assert "now" in FeatureFile(str(path)).load()  # 読むだけで、書き換えない
 
 
 # ---- 追加 ----
