@@ -15,7 +15,7 @@ from my_shell import Shell
 def plain(text):
     """色の指定、枠線、行番号の後の空白、折り返しを取り除く。"""
     text = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", text)
-    return re.sub(r"[│╭╮╰╯─\s]", "", text)
+    return re.sub(r"[│╭╮╰╯┌┐└┘─\s]", "", text)
 
 
 @pytest.fixture
@@ -39,7 +39,7 @@ def test_help_is_decorated_and_complete(screen, monkeypatch):
     shell = make()
     assert shell.run_line("help") == 0
     out = screen.readouterr().out
-    assert "\x1b[" in out and "╭" in out
+    assert "\x1b[" in out and ("╭" in out or "┌" in out)  # Windowsでは角が違う
     text = plain(out)
     for section in shell._help_sections():
         for item in (section.title, section.note, *sum(section.rows, ())):
