@@ -10,6 +10,10 @@ from typing import TextIO
 CYAN = "36"
 MAGENTA = "35"
 YELLOW = "33"
+GREEN = "32"
+RED = "31"
+BOLD_BLUE = "1;34"
+DIM = "2"
 BOLD_RED = "1;31"
 
 MARK = "$ "  # プロンプトの終わり

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import NamedTuple
 
 import line_editor
@@ -40,6 +40,23 @@ class Question(str):
         return question
 
 
+class Styled(str):
+    """コマンドの結果。文字列として使え、画面に出すときの見た目も持つ。
+
+    画面用の文字は、文字列と違ってもよい(ファイルの大きさの単位など)。
+    """
+
+    show: Callable[[], None]
+
+    def __new__(cls, text: str, show: Callable[[], None]) -> Styled:
+        styled = super().__new__(cls, text)
+        styled.show = show
+        return styled
+
+
+Segment = tuple[str, str]  # 文字と色(空なら色なし)
+
+
 class Section(NamedTuple):
     """helpの1つのまとまり。"""
 
@@ -63,6 +80,30 @@ def ask(message: str) -> str:
     head, newline, last = message.rpartition("\n")
     print(head, end=newline, flush=True)
     return input(last)
+
+
+def show_result(text: str) -> None:
+    """コマンドの結果を画面に表示する。"""
+    if isinstance(text, Styled) and prompt.use_color():
+        text.show()
+    elif text:
+        print(text, end="" if text.endswith("\n") else "\n")
+
+
+def show_lines(lines: list[list[Segment]]) -> None:
+    """色を付けた行を表示する。件数が多いことがあるので、richを使わず直接出力する。"""
+    for line in lines:
+        print("".join(prompt.colored(t, color) if color else t for t, color in line))
+
+
+def show_source(code: str, path: str, note: str = "") -> None:
+    """ファイルの内容を、行番号と構文の色分けを付けて表示する。"""
+    from rich.syntax import Syntax
+
+    lexer = Syntax.guess_lexer(path, code)
+    _console().print(Syntax(code, lexer, line_numbers=True, word_wrap=True))
+    if note:
+        print(prompt.colored(note, prompt.DIM))
 
 
 def show_help(sections: list[Section]) -> None:
