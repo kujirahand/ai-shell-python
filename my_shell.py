@@ -12,7 +12,11 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import completer
 import filer
+import line_editor
+import prompt
+from history import History
 
 EXIT_ERROR = 1
 EXIT_USAGE = 2
@@ -47,20 +51,29 @@ class Shell:
     """シェルの本体。
 
     confirm は確認の入力に使う関数で、質問文を受け取り、答えの文字列を返す。
+    history_path は履歴を保存するファイルで、Noneなら保存しない。
     """
 
-    def __init__(self, confirm: Callable[[str], str] = input) -> None:
+    def __init__(
+        self,
+        confirm: Callable[[str], str] = input,
+        history_path: str | None = None,
+    ) -> None:
         self.confirm = confirm
         self.running = True
         self.last_status = 0
         self.last_failure: Failure | None = None
-        self.history: list[str] = []
+        self.history = History(history_path)
+        self.aliases: dict[str, str] = {}
+        self._paint = prompt.plain
+        self._two_line_prompt = False
         self._stderr = bytearray()  # 実行中のコマンドのエラー出力
         # コマンド名: (関数, 使い方, 説明)
         self.builtins: dict[str, tuple[Callable[[list[str]], int], str, str]] = {
             "cd": (self._cd, "cd [フォルダ]", "作業フォルダを移動する(省略時はホーム)"),
             "pwd": (self._pwd, "pwd", "作業フォルダを表示する"),
             "history": (self._history, "history", "入力の履歴を表示する"),
+            "alias": (self._alias, 'alias [名前="コマンド"]', "コマンドに別名を付ける"),
             "help": (self._help, "help", "コマンドの一覧を表示する"),
             "exit": (self._exit, "exit [終了コード]", "シェルを終了する"),
         }
@@ -68,22 +81,86 @@ class Shell:
     # ---- 入力のループ ----
 
     def prompt(self) -> str:
-        status = f" [{self.last_status}]" if self.last_status else ""
-        return f"myshell:{self._display_cwd()}{status}$ "
+        try:
+            branch = prompt.git_branch(os.getcwd())
+        except OSError:
+            branch = None
+        return prompt.build(
+            self._display_cwd(), branch, self.last_status, self._paint
+        )
+
+    def run_config(self, path: str) -> None:
+        """設定ファイルのコマンドを順に実行する。誤りがあっても続ける。"""
+        try:
+            with open(path, encoding="utf-8-sig", errors="replace") as f:
+                lines = f.read().splitlines()
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            self.error(f"設定ファイルを読めません: {path}: {e.strerror}")
+            return
+        for number, line in enumerate(lines, 1):
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            self.last_status = 0
+            if self.run_line(line) != 0 and self.running:
+                self.error(f"設定ファイルの{number}行目が失敗しました: {line}")
+            if not self.running:  # exitが書かれていた
+                return
+        self.last_status = 0
+
+    def command_names(self) -> list[str]:
+        """シェル自身が持つコマンドの名前。"""
+        return [*self.builtins, *filer.COMMANDS, *self.aliases]
+
+    def _setup_input(self) -> None:
+        try:
+            self.history.load()
+        except OSError as e:
+            self.error(f"履歴を読めません: {e.strerror}")
+        has_readline = line_editor.install(
+            lambda line: completer.complete(line, self.command_names()),
+            self.history.lines,
+        )
+        if prompt.use_color():
+            # libeditは色付きのプロンプトを正しく扱えない(色が消えるか、表示が
+            # 崩れる)ので、色付きの部分は入力とは別の行に自分で表示する
+            self._two_line_prompt = has_readline and line_editor.IS_LIBEDIT
+            if has_readline and not self._two_line_prompt:
+                self._paint = prompt.colored_for_readline
+            else:
+                self._paint = prompt.colored
+
+    def _read_line(self) -> str:
+        text = self.prompt()
+        if self._two_line_prompt:
+            print(text.removesuffix(prompt.MARK))
+            text = prompt.MARK
+        return input(text)
+
+    def _add_history(self, line: str) -> None:
+        if not self.history.add(line):
+            return
+        line_editor.add_history(line)
+        try:
+            self.history.save(line)
+        except OSError as e:
+            self.error(f"履歴を保存できません: {e.strerror}")
+            self.history.path = None  # 入力のたびに同じエラーを出さない
 
     def loop(self) -> int:
         """終了するまで入力と実行を繰り返し、シェルの終了コードを返す。"""
+        self._setup_input()
         while self.running:
             try:
-                line = input(self.prompt())
+                line = self._read_line()
             except EOFError:  # Ctrl+D
                 print()
                 break
             except KeyboardInterrupt:  # Ctrl+C
                 print()
                 continue
-            if line.strip():
-                self.history.append(line)
+            self._add_history(line)
             self.run_line(line)
         return self.last_status
 
@@ -118,7 +195,16 @@ class Shell:
         print(text, end="", file=sys.stderr, flush=True)
         self._record_stderr(text.encode(_encoding(), errors="replace"))
 
+    def _expand_alias(self, args: list[str]) -> list[str]:
+        """先頭の単語を別名から元に戻す。同じ別名は一度だけ使い、循環を防ぐ。"""
+        used = set()
+        while args[0] in self.aliases and args[0] not in used:
+            used.add(args[0])
+            args = split_line(self.aliases[args[0]]) + args[1:]
+        return args
+
     def _execute(self, args: list[str]) -> int:
+        args = self._expand_alias(args)
         builtin = self.builtins.get(args[0])
         if builtin:
             return builtin[0](args[1:])
@@ -211,9 +297,24 @@ class Shell:
     def _history(self, args: list[str]) -> int:
         if args:
             return self._usage("history")
-        for number, line in enumerate(self.history, 1):
+        for number, line in enumerate(self.history.lines, 1):
             print(f"{number:5}  {line}")
         return 0
+
+    def _alias(self, args: list[str]) -> int:
+        status = 0
+        for arg in args or sorted(self.aliases):
+            name, equal, value = arg.partition("=")
+            if equal:
+                if not name or not split_line(value) or any(c.isspace() for c in name):
+                    return self._usage("alias")
+                self.aliases[name] = value
+            elif name in self.aliases:
+                print(f"alias {name}={shlex.quote(self.aliases[name])}")
+            else:
+                self.error(f"alias: {name}: 別名がありません")
+                status = EXIT_ERROR
+        return status
 
     def _help(self, args: list[str]) -> int:
         if args:
@@ -260,7 +361,10 @@ def _encoding() -> str:
 def main() -> int:
     # 画面の文字コードで表せないファイル名があっても、表示を失敗させない
     sys.stdout.reconfigure(errors="backslashreplace")
-    return Shell().loop()
+    home = os.path.expanduser("~")
+    shell = Shell(history_path=os.path.join(home, ".myshell_history"))
+    shell.run_config(os.path.join(home, ".myshellrc"))
+    return shell.loop()
 
 
 if __name__ == "__main__":
