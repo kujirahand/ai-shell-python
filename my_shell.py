@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import IO
 
+import ai_helper
 import completer
 import filer
 import line_editor
@@ -54,14 +55,17 @@ class Shell:
 
     confirm は確認の入力に使う関数で、質問文を受け取り、答えの文字列を返す。
     history_path は履歴を保存するファイルで、Noneなら保存しない。
+    model はAIのモデルで、Noneなら最初に使うときに作る。
     """
 
     def __init__(
         self,
         confirm: Callable[[str], str] = ask,
         history_path: str | None = None,
+        model: ai_helper.Model | None = None,
     ) -> None:
         self.confirm = confirm
+        self.model = model
         self.running = True
         self.last_status = 0
         self.last_failure: Failure | None = None
@@ -77,11 +81,17 @@ class Shell:
             "history": (self._history, "history", "入力の履歴を表示する"),
             "alias": (self._alias, 'alias [名前="コマンド"]', "コマンドに別名を付ける"),
             "help": (self._help, "help", "コマンドの一覧を表示する"),
+            "ai": (self._ai, "ai やりたいこと", "AIがコマンドを1つ提案する"),
+            "why": (self._why, "why", "最後に失敗したコマンドの原因をAIが説明する"),
             "exit": (self._exit, "exit [終了コード]", "シェルを終了する"),
         }
 
         # 「|」や「>」とは組み合わせられないコマンド
-        self.standalone = {"cd", "exit"}
+        self.standalone = {"cd", "exit", "ai", "why"}
+        # 後ろに文章を書くコマンド。記号を解釈せず、入力をそのまま渡す
+        self.takes_text = {"ai"}
+        # AIを使うコマンド。自身の失敗は、whyで調べる対象にしない
+        self.uses_ai = {"ai", "why"}
 
     # ---- 入力のループ ----
 
@@ -174,15 +184,19 @@ class Shell:
     def run_line(self, line: str) -> int:
         """1行を実行して終了コードを返す。例外が起きても外には出さない。"""
         self._stderr.clear()
+        name, *text = line.split(maxsplit=1) or [""]
+        previous_failure = self.last_failure
         try:
-            pipelines = parser.parse(line, os.environ, self.aliases)
-            if not pipelines:
-                return self.last_status
-            self._check(pipelines)
-            for pipeline in pipelines:
-                status = self._run_pipeline(pipeline)
-                if status != 0 or not self.running:
-                    break
+            if name in self.takes_text and name not in self.aliases:
+                status = self.builtins[name][0]([t.strip() for t in text])
+            else:
+                pipelines = self._parse(line)
+                if not pipelines:
+                    return self.last_status
+                for pipeline in pipelines:
+                    status = self._run_pipeline(pipeline)
+                    if status != 0 or not self.running:
+                        break
         except KeyboardInterrupt:
             print()
             status = EXIT_INTERRUPTED
@@ -193,7 +207,9 @@ class Shell:
             self.error(f"{type(e).__name__}: {e}")
             status = EXIT_ERROR
         self.last_status = status
-        if status != 0:
+        # aiが実行したコマンドの失敗は、その実行の中で記録されている
+        is_recorded = self.last_failure is not previous_failure
+        if status != 0 and not is_recorded and name not in self.uses_ai:
             stderr = self._stderr.decode(_encoding(), errors="replace")
             self.last_failure = Failure(line, status, stderr)
         return status
@@ -208,6 +224,11 @@ class Shell:
 
     def _is_internal(self, name: str) -> bool:
         return name in self.builtins or name in filer.COMMANDS
+
+    def _parse(self, line: str) -> list[parser.Pipeline]:
+        pipelines = parser.parse(line, os.environ, self.aliases)
+        self._check(pipelines)
+        return pipelines
 
     def _check(self, pipelines: list[parser.Pipeline]) -> None:
         """実行を始める前に、組み合わせられないコマンドがないかを調べる。"""
@@ -443,6 +464,65 @@ class Shell:
                 self.error(f"alias: {name}: 別名がありません")
                 status = EXIT_ERROR
         return status
+
+    def _ai(self, args: list[str]) -> int:
+        if not args:
+            return self._usage("ai")
+        command = self._ask_ai(ai_helper.suggest, " ".join(args), self._help_text())
+        if command is None:
+            return EXIT_ERROR
+        print(f"提案: {command}")
+        if command.split()[0] in self.uses_ai:
+            self.error("ai: AIを使うコマンドは実行できません")
+            return EXIT_ERROR
+        try:
+            pipelines = self._parse(command)
+        except parser.ParseError as e:
+            self.error(f"ai: 提案されたコマンドは、このシェルでは使えません: {e}")
+            return EXIT_ERROR
+        for warning in ai_helper.find_warnings(pipelines):
+            print(f"注意: {warning}")
+        if not filer.confirmed(self.confirm, "このコマンドを実行します。"):
+            self.error("実行を中止しました")
+            return EXIT_ERROR
+        self._add_history(command)
+        return self.run_line(command)
+
+    def _why(self, args: list[str]) -> int:
+        if args:
+            return self._usage("why")
+        failure = self.last_failure
+        if failure is None:
+            print("失敗したコマンドはありません。")
+            return 0
+        print(f"失敗したコマンド: {failure.line} (終了コード {failure.status})")
+        text = self._ask_ai(
+            ai_helper.explain,
+            failure.line,
+            failure.status,
+            failure.stderr,
+            self._help_text(),
+        )
+        if text is None:
+            return EXIT_ERROR
+        print(text)
+        return 0
+
+    def _ask_ai(self, function: Callable[..., str], *args) -> str | None:
+        """AIに問い合わせる。失敗したらエラーを表示してNoneを返す。"""
+        print("AIに問い合わせています...", flush=True)
+        try:
+            if self.model is None:
+                self.model = ai_helper.create_model()
+            return function(self.model, *args)
+        except Exception as e:  # 通信、認証、返答の形など、どの失敗でも止まらない
+            self.error(f"AIを利用できませんでした: {e}")
+            return None
+
+    def _help_text(self) -> str:
+        with contextlib.redirect_stdout(io.StringIO()) as captured:
+            self._help([])
+        return captured.getvalue()
 
     def _help(self, args: list[str]) -> int:
         if args:

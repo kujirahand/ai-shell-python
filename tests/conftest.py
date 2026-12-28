@@ -1,5 +1,6 @@
 import pytest
 
+import ai_helper
 from my_shell import Shell
 
 
@@ -15,3 +16,13 @@ def home(tmp_path, monkeypatch):
 @pytest.fixture
 def shell(home):
     return Shell()
+
+
+@pytest.fixture(autouse=True)
+def no_real_ai(monkeypatch):
+    """テストから実際のAPIを呼ばないようにする。"""
+
+    def refuse():
+        raise AssertionError("テストで実際のモデルを作ろうとした")
+
+    monkeypatch.setattr(ai_helper, "create_model", refuse)

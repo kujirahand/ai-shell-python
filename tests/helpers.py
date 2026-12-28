@@ -25,3 +25,29 @@ def feed(monkeypatch, *items):
 
     monkeypatch.setattr("builtins.input", fake_input)
     return prompts
+
+
+class FakeModel:
+    """決まった答えを返し、受け取った文章を記録するモデル。"""
+
+    def __init__(self, answer):
+        self.answer = answer
+        self.prompts = []
+
+    def ask(self, prompt, *, system):
+        self.prompts.append(prompt)
+        if isinstance(self.answer, BaseException):
+            raise self.answer
+        return self.answer
+
+
+class Confirm:
+    """確認に決まった答えを返し、質問文を記録する。"""
+
+    def __init__(self, answer="y"):
+        self.answer = answer
+        self.messages = []
+
+    def __call__(self, message):
+        self.messages.append(message)
+        return self.answer
