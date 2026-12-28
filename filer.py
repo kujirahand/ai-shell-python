@@ -16,10 +16,13 @@ from itertools import islice
 from pathlib import Path
 from typing import NamedTuple
 
-from ui import DELETE, Question
+import prompt
+import ui
+from ui import DELETE, Question, Segment, Styled
 
 DEFAULT_TREE_DEPTH = 3
 DEFAULT_VIEW_LINES = 20
+MAX_HIGHLIGHT_CHARS = 100_000
 
 Confirm = Callable[[str], str]
 
@@ -43,36 +46,49 @@ def ls(args: list[str], confirm: Confirm) -> str:
     else:  # 複数のときは、フォルダの中身ではなく、指定されたもの自身を並べる
         items = [(path, path) for path in paths]
     rows = []
+    screen_rows = []
     for name, full in _folders_first(items):
         info = os.lstat(full)
         size = f"{info.st_size:,}" if stat.S_ISREG(info.st_mode) else "-"
         updated = datetime.fromtimestamp(info.st_mtime).strftime("%Y-%m-%d %H:%M")
-        rows.append((size, updated, _label(name, full)))
+        label = _label(name, full)
+        rows.append((size, updated, _text(label)))
+        if size != "-":
+            size = _readable_size(info.st_size)
+        screen_rows.append((size, updated, label))
     width = max((len(size) for size, _, _ in rows), default=0)
-    return "\n".join(f"{size:>{width}}  {date}  {name}" for size, date, name in rows)
+    text = "\n".join(f"{size:>{width}}  {date}  {name}" for size, date, name in rows)
+    lines = [
+        [(f"{size:>8}  ", prompt.YELLOW), (f"{date}  ", prompt.DIM), *label]
+        for size, date, label in screen_rows
+    ]
+    return Styled(text, lambda: ui.show_lines(lines))
 
 
 def tree(args: list[str], confirm: Confirm) -> str:
     depth, args = _number_option(args, "-L", DEFAULT_TREE_DEPTH)
     [root] = _paths(args, 0, 1) or ["."]
-    lines = [root]
+    lines: list[list[Segment]] = [[(root, prompt.BOLD_BLUE)]]
 
     def walk(folder: str, indent: str, rest: int) -> None:
         with os.scandir(folder) as entries:
             items = _folders_first([(entry.name, entry.path) for entry in entries])
         for i, (name, full) in enumerate(items):
             last = i == len(items) - 1
-            lines.append(f"{indent}{'└── ' if last else '├── '}{_label(name, full)}")
+            branch = indent + ("└── " if last else "├── ")
+            lines.append([(branch, prompt.DIM), *_label(name, full)])
             # リンクをたどると循環することがあるので、中には入らない
             if rest > 1 and os.path.isdir(full) and not os.path.islink(full):
                 below = indent + ("    " if last else "│   ")
                 try:
                     walk(full, below, rest - 1)
                 except OSError as e:
-                    lines.append(f"{below}[読めません: {e.strerror}]")
+                    message = f"[読めません: {e.strerror}]"
+                    lines.append([(below, prompt.DIM), (message, prompt.RED)])
 
     walk(root, "", depth)
-    return "\n".join(lines)
+    text = "\n".join(_text(line) for line in lines)
+    return Styled(text, lambda: ui.show_lines(lines))
 
 
 def view(args: list[str], confirm: Confirm) -> str:
@@ -87,9 +103,15 @@ def view(args: list[str], confirm: Confirm) -> str:
         raise FilerError(f"{path}: テキストファイルではありません")
     lines = [line.removesuffix("\n") for line in lines]
     shown = [f"{i:5}  {line}" for i, line in enumerate(lines[:count], 1)]
+    note = ""
     if len(lines) > count:
-        shown.append(f"... 続きがあります(行数の指定: view -n 行数 {path})")
-    return "\n".join(shown)
+        note = f"... 続きがあります(行数の指定: view -n 行数 {path})"
+        shown.append(note)
+    text = "\n".join(shown)
+    code = "\n".join(lines[:count])  # 末尾に改行を付けると、行番号が1つ多くなる
+    if not lines or len(code) > MAX_HIGHLIGHT_CHARS:  # 大きいと色分けに時間がかかる
+        return text
+    return Styled(text, lambda: ui.show_source(code, path, note))
 
 
 # ---- 変更するコマンド ----
@@ -306,10 +328,32 @@ def _folders_first(items: list[tuple[str, str]]) -> list[tuple[str, str]]:
     return sorted(items, key=lambda x: (not os.path.isdir(x[1]), x[0].lower(), x[0]))
 
 
-def _label(name: str, path: str) -> str:
+def _label(name: str, path: str) -> list[Segment]:
+    """名前を、種類に応じた色を付けて返す。"""
     if os.path.islink(path):
-        return f"{name} -> {os.readlink(path)}"
-    return name + os.sep if os.path.isdir(path) else name
+        color = prompt.CYAN if os.path.exists(path) else prompt.RED
+        return [(name, color), (f" -> {os.readlink(path)}", prompt.DIM)]
+    if os.path.isdir(path):
+        return [(name + os.sep, prompt.BOLD_BLUE)]
+    # Windowsでは、すべてのファイルが実行できると判定される
+    if os.name != "nt" and os.path.isfile(path) and os.access(path, os.X_OK):
+        return [(name, prompt.GREEN)]
+    return [(name, "")]
+
+
+def _text(segments: list[Segment]) -> str:
+    return "".join(text for text, _ in segments)
+
+
+def _readable_size(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    value = float(size)
+    for unit in ("KB", "MB", "GB", "TB"):
+        value /= 1024
+        if value < 1023.95 or unit == "TB":  # 「1024.0 KB」にならないようにする
+            break
+    return f"{value:.1f} {unit}"
 
 
 def confirmed(confirm: Confirm, message: str, kind: str | None = None) -> bool:

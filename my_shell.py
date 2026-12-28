@@ -367,7 +367,7 @@ class Shell:
         if args[0] in self.builtins:
             return self.builtins[args[0]][0](args[1:])
         status, text = self._run_function(args)
-        print(text, end="")
+        ui.show_result(text)
         return status
 
     def _run_function(self, args: list[str]) -> tuple[int, str]:
@@ -384,6 +384,8 @@ class Shell:
             text = captured.getvalue()
         else:
             status, text = self._run_function(args)
+            if text and not text.endswith("\n"):
+                text += "\n"
         # 文字コードで表せないファイル名があっても、失敗させない
         errors = "backslashreplace" if os.name == "nt" else "surrogateescape"
         return status, text.encode(_encoding(), errors=errors)
@@ -409,7 +411,7 @@ class Shell:
         except OSError as e:
             self.error(f"{name}: {filer.describe(e)}")
             return EXIT_ERROR, ""
-        return 0, result + "\n" if result else ""
+        return 0, result
 
     def _run_feature(self, args: list[str]) -> tuple[int, str]:
         name = args[0]
@@ -418,8 +420,7 @@ class Shell:
         except (Exception, SystemExit) as e:  # sys.exitでシェルごと終わらせない
             self.error(f"{name}: {type(e).__name__}: {e}")
             return EXIT_ERROR, ""
-        text = "" if result is None else str(result)
-        return 0, text + "\n" if text and not text.endswith("\n") else text
+        return 0, "" if result is None else str(result)
 
     # ---- 外部コマンド ----
 

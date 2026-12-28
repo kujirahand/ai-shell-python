@@ -1,8 +1,10 @@
+import os
 import re
 import sys
 
 import pytest
 
+import filer
 import line_editor
 import prompt
 import ui
@@ -145,3 +147,97 @@ def test_ai_error_and_interrupt_while_waiting(screen):
     out = screen.readouterr().out
     assert out.count("\x1b[?25l") == out.count("\x1b[?25h") == 2  # カーソルを戻す
     assert shell.running
+
+
+# ---- ls / tree / view ----
+
+
+@pytest.fixture
+def files(home):
+    (home / "docs").mkdir()
+    (home / "docs" / "[red]x.txt").write_text("")
+    (home / "big.txt").write_text("x" * 5300)
+    (home / "code.py").write_text("def f():\n\n    return '[b]'\n\n\n")
+    return home
+
+
+def test_ls_on_screen(screen, files):
+    assert make().run_line("ls") == 0
+    out = screen.readouterr().out
+    assert f"\x1b[1;34mdocs{os.sep}\x1b[0m" in out
+    assert "5.2 KB" in out and "5,300" not in out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="実行権限とリンクはPOSIXのみ")
+def test_colors_by_kind(screen, files):
+    (files / "run.sh").write_text("")
+    (files / "run.sh").chmod(0o755)
+    (files / "good").symlink_to("docs")
+    (files / "broken").symlink_to("nowhere")
+    for command in ("ls", "tree"):
+        make().run_line(command)
+        out = screen.readouterr().out
+        assert "\x1b[32mrun.sh\x1b[0m" in out
+        assert "\x1b[36mgood\x1b[0m\x1b[2m -> docs" in out
+        assert "\x1b[31mbroken\x1b[0m" in out
+
+
+@pytest.mark.parametrize("command", ["ls", "tree", "view code.py", "view -n 1 code.py"])
+def test_file_commands_are_plain_in_file(
+    screen, files, command, monkeypatch, tmp_path_factory
+):
+    shell = make()
+    output = tmp_path_factory.mktemp("result") / "out"  # 一覧に映らない場所
+    assert shell.run_line(f"{command} > '{output}'") == 0
+    written = output.read_text("utf-8")
+    assert "\x1b" not in written and " KB" not in written
+    assert ("5,300" in written) == (command == "ls")
+    monkeypatch.setenv("NO_COLOR", "1")
+    screen.readouterr()
+    shell.run_line(command)
+    assert screen.readouterr().out == written
+
+
+def test_tree_on_screen_keeps_text(screen, files):
+    make().run_line("tree")
+    out = screen.readouterr().out
+    assert "[red]x.txt" in out and "\x1b[2m└── \x1b[0m" in out
+
+
+def test_view_on_screen_shows_all_lines(screen, files):
+    make().run_line("view code.py")
+    out = re.sub(r"\x1b\[[0-9;]*m", "", screen.readouterr().out)
+    rows = [line.split() for line in out.splitlines()]
+    assert [row[0] for row in rows] == ["1", "2", "3", "4", "5"]
+    assert rows[2][1:] == ["return", "'[b]'"]
+    make().run_line("view -n 1 code.py")
+    assert "続きがあります" in screen.readouterr().out
+    make().run_line("view big.txt")
+    assert screen.readouterr().out.count("x") == 5300  # 長い行も欠けない
+
+
+@pytest.mark.parametrize("text", ["a", "a\n", "a\n\n\n", "\n\na\n", "\n"])
+def test_view_shows_the_same_number_of_lines(screen, home, monkeypatch, text):
+    (home / "a.txt").write_text(text)
+    make().run_line("view a.txt")
+    decorated = screen.readouterr().out.splitlines()
+    monkeypatch.setenv("NO_COLOR", "1")
+    make().run_line("view a.txt")
+    assert len(decorated) == len(screen.readouterr().out.splitlines())
+
+
+def test_empty_results(screen, files):
+    (files / "empty").write_text("")
+    (files / "none").mkdir()
+    for command in ("view empty", "ls none"):
+        assert make().run_line(command) == 0
+        assert screen.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    "size, text",
+    [(0, "0 B"), (1023, "1023 B"), (1024, "1.0 KB"), (1024**2 - 1, "1.0 MB"),
+     (1024**3 * 5, "5.0 GB"), (1024**5, "1024.0 TB")],
+)  # fmt: skip
+def test_readable_size(size, text):
+    assert filer._readable_size(size) == text
