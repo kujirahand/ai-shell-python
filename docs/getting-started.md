@@ -18,7 +18,7 @@ myshell: no-such-command: コマンドが見つかりません
 myshell:~/work [127]$
 ```
 
-Ctrl+Cで入力や実行中のコマンドを中断します。終了するには `exit` を入力するか、Ctrl+Dを押します。
+Ctrl+Cで入力や実行中のコマンドを中断します。終了するには `exit` または `quit` を入力するか、Ctrl+Dを押します。
 
 ## 入力補助と表示
 
@@ -36,5 +36,7 @@ Ctrl+Cで入力や実行中のコマンドを中断します。終了するに�
 alias ll="ls"
 alias gs="git status"
 ```
+
+AIのプロバイダーとモデルは `~/.myshell-ai.ini` で設定します。設定例とAPIキーの環境変数は [AI機能の使い方](ai.md) を参照してください。
 
 [コマンド一覧](commands.md) · [AI機能の使い方](ai.md)

@@ -14,6 +14,7 @@ import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import IO
 
 import ai_helper
@@ -53,6 +54,7 @@ class Shell:
     confirm は確認の入力に使う関数で、質問文を受け取り、答えの文字列を返す。
     history_path は履歴を保存するファイルで、Noneなら保存しない。
     model はAIのモデルで、Noneなら最初に使うときに作る。
+    ai_config_path はAIの設定ファイルで、Noneなら既定のモデルを使う。
     """
 
     def __init__(
@@ -60,9 +62,11 @@ class Shell:
         confirm: Callable[[str], str] = ui.ask,
         history_path: str | None = None,
         model: ai_helper.Model | None = None,
+        ai_config_path: str | None = None,
     ) -> None:
         self.confirm = confirm
         self.model = model
+        self.ai_config_path = ai_config_path
         self.running = True
         self.last_status = 0
         self.last_failure: Failure | None = None
@@ -83,11 +87,12 @@ class Shell:
             "why": (self._why, "why", "最後に失敗したコマンドの原因をAIが説明する"),
             "improve": (self._improve, "improve 欲しい機能", "AIが新しいコマンドを作る"),
             "undo": (self._undo, "undo", "最後にimproveで追加したコマンドを取り消す"),
-            "exit": (self._exit, "exit [終了コード]", "シェルを終了する"),
+            "exit": (partial(self._exit, "exit"), "exit [終了コード]", "シェルを終了する"),
+            "quit": (partial(self._exit, "quit"), "quit [終了コード]", "シェルを終了する"),
         }
 
         # 「|」や「>」とは組み合わせられないコマンド
-        self.standalone = {"cd", "exit", "ai", "why", "improve", "undo"}
+        self.standalone = {"cd", "exit", "quit", "ai", "why", "improve", "undo"}
         # 後ろに文章を書くコマンド。記号を解釈せず、入力をそのまま渡す
         self.takes_text = {"ai", "improve"}
         # AIに関わるコマンド。自身の失敗はwhyで調べる対象にせず、aiの提案でも使わない
@@ -127,7 +132,7 @@ class Shell:
             self.last_status = 0
             if self.run_line(line) != 0 and self.running:
                 self.error(f"設定ファイルの{number}行目が失敗しました: {line}")
-            if not self.running:  # exitが書かれていた
+            if not self.running:  # 終了コマンドが書かれていた
                 return
         self.last_status = 0
 
@@ -583,7 +588,7 @@ class Shell:
         try:
             with ui.waiting("AIに問い合わせています"):
                 if self.model is None:
-                    self.model = ai_helper.create_model()
+                    self.model = ai_helper.create_model(self.ai_config_path)
                 return function(self.model, *args)
         except Exception as e:  # 通信、認証、返答の形など、どの失敗でも止まらない
             self.error(f"AIを利用できませんでした: {e}")
@@ -636,11 +641,11 @@ class Shell:
         )
         return sections
 
-    def _exit(self, args: list[str]) -> int:
+    def _exit(self, name: str, args: list[str]) -> int:
         status = self.last_status
         if args:
             if len(args) > 1 or not args[0].isdecimal() or int(args[0]) > 255:
-                return self._usage("exit")
+                return self._usage(name)
             status = int(args[0])
         self.running = False
         return status
@@ -702,7 +707,10 @@ def main() -> int:
     # 画面の文字コードで表せないファイル名があっても、表示を失敗させない
     sys.stdout.reconfigure(errors="backslashreplace")
     home = os.path.expanduser("~")
-    shell = Shell(history_path=os.path.join(home, ".myshell_history"))
+    shell = Shell(
+        history_path=os.path.join(home, ".myshell_history"),
+        ai_config_path=os.path.join(home, ai_helper.CONFIG_FILENAME),
+    )
     shell.run_config(os.path.join(home, ".myshellrc"))
     return shell.loop()
 

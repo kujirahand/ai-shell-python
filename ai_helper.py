@@ -8,11 +8,13 @@ from __future__ import annotations
 import os
 import platform
 import re
+from configparser import ConfigParser, Error as ConfigError
 from typing import Protocol
 
 import parser
 
-MODEL = "openai:gpt-6-luna"
+DEFAULT_MODEL = "openai:gpt-6-luna"
+CONFIG_FILENAME = ".myshell-ai.ini"
 TIMEOUT_SECONDS = 60
 MAX_STDERR_CHARS = 2000
 
@@ -51,11 +53,32 @@ Markdownの見出しや表は使わないでください。
 {SHELL_RULES}"""
 
 
-def create_model() -> Model:
-    """実際のモデルを作る。APIキーは環境変数から読まれる。"""
+def _read_model_spec(path: str) -> str:
+    """設定ファイルから「プロバイダー:モデル」を読み取る。"""
+    config = ConfigParser(interpolation=None)
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            config.read_file(f)
+    except FileNotFoundError:
+        return DEFAULT_MODEL
+    except OSError as e:
+        raise AIError(f"AI設定ファイル {path} を読めません: {e.strerror}") from e
+    except (ConfigError, UnicodeError) as e:
+        raise AIError(f"AI設定ファイル {path} をINI形式で記述してください") from e
+
+    provider = config.get("ai", "provider", fallback="").strip()
+    model = config.get("ai", "model", fallback="").strip()
+    if not provider or not model or ":" in provider or not model.isprintable():
+        raise AIError(f"AI設定ファイル {path} の [ai] に provider と model を指定してください")
+    return f"{provider}:{model}"
+
+
+def create_model(config_path: str | None = None) -> Model:
+    """設定に従ってモデルを作る。APIキーは環境変数から読まれる。"""
     from llm_ai_api import llm  # AIを使わないときの起動を遅くしない
 
-    return llm(MODEL, timeout=TIMEOUT_SECONDS)
+    spec = _read_model_spec(config_path) if config_path is not None else DEFAULT_MODEL
+    return llm(spec, timeout=TIMEOUT_SECONDS)
 
 
 def suggest(model: Model, request: str, help_text: str) -> str:

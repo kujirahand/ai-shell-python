@@ -49,7 +49,7 @@ def features_path(tmp_path_factory, monkeypatch):
 def no_real_ai(monkeypatch):
     """テストから実際のAPIを呼ばないようにする。"""
 
-    def refuse():
+    def refuse(config_path=None):
         raise AssertionError("テストで実際のモデルを作ろうとした")
 
     monkeypatch.setattr(ai_helper, "create_model", refuse)
