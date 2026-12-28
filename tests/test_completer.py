@@ -4,7 +4,7 @@ import pytest
 
 from completer import complete
 from line_editor import fit_to_text
-from my_shell import split_line
+from parser import expand_word, parse
 
 COMMANDS = ["cd", "help", "history"]
 posix_only = pytest.mark.skipif(os.name == "nt", reason="エスケープはPOSIXのみ")
@@ -90,10 +90,28 @@ def test_completed_word_is_read_back_as_the_same_name(work, name, opening):
     if opening == "'" and "'" in name:
         assert found == []
     else:
-        assert split_line("ls " + found[0]) == ["ls", f"only/{name}"]
+        [pipeline] = parse("ls " + found[0], {})
+        assert expand_word(pipeline.commands[0][1]) == [f"only/{name}"]
 
 
 def test_fit_to_text_removes_what_readline_keeps():
     line = 'ls "docs/my n'
     assert fit_to_text(line, "n", 3, ['"docs/my notes/']) == ["notes/"]
+    assert fit_to_text("ls|he", "ls|he", 3, ["help "]) == ["ls|help "]
     assert fit_to_text("ls da", "da", 3, ["data.txt "]) == ["data.txt "]
+
+
+def test_word_after_operator(work):
+    assert texts("ls | hel") == ["help "]
+    assert texts("ls|hel") == ["help "]
+    assert texts("ls && hel") == ["help "]
+    assert texts("ls > da") == ["data.txt "]
+    assert texts('ls "|" da') == ["data.txt "]
+    assert complete("ls|hel", COMMANDS)[0] == 3
+
+
+@posix_only
+def test_quoted_tilde_is_not_home(work):
+    assert texts('ls "~/da') == []
+    (work / "~x").write_text("")
+    assert texts("ls \\~") == ["\\~x "]

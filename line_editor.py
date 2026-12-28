@@ -44,7 +44,10 @@ def fit_to_text(line: str, text: str, start: int, found: list[str]) -> list[str]
     readlineは引用符やエスケープを考えずに空白で区切るので、
     「"my fo」では「fo」だけが置き換えの対象になる。
     """
-    keep = line[start : len(line) - len(text)]
+    begin = len(line) - len(text)
+    if start > begin:  # 「ls|so」のように、空白を入れずに記号でつないだとき
+        return [line[begin:start] + item for item in found]
+    keep = line[start:begin]
     return [item[len(keep) :] for item in found if item.startswith(keep)]
 
 

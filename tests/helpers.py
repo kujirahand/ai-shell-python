@@ -1,5 +1,15 @@
 """複数のテストで使う関数。"""
 
+import os
+import shlex
+import sys
+
+
+def python(code, *args):
+    """Pythonを外部コマンドとして動かす入力行を作る。"""
+    quote = (lambda s: f'"{s}"') if os.name == "nt" else shlex.quote
+    return " ".join(quote(a) for a in [sys.executable, "-c", code, *args])
+
 
 def feed(monkeypatch, *items):
     """inputを差し替える。例外を渡すと送出し、使い切るとCtrl+Dになる。"""
