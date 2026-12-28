@@ -18,6 +18,7 @@ from typing import IO
 import ai_helper
 import completer
 import filer
+import improver
 import line_editor
 import parser
 import prompt
@@ -31,6 +32,8 @@ EXIT_INTERRUPTED = 130
 
 # 記録するエラー出力の上限。大量に出力するコマンドでメモリを使い切らないため
 MAX_STDERR_BYTES = 64 * 1024
+
+FEATURES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "features.py")
 
 
 @dataclass(frozen=True)
@@ -83,15 +86,24 @@ class Shell:
             "help": (self._help, "help", "コマンドの一覧を表示する"),
             "ai": (self._ai, "ai やりたいこと", "AIがコマンドを1つ提案する"),
             "why": (self._why, "why", "最後に失敗したコマンドの原因をAIが説明する"),
+            "improve": (self._improve, "improve 欲しい機能", "AIが新しいコマンドを作る"),
+            "undo": (self._undo, "undo", "最後にimproveで追加したコマンドを取り消す"),
             "exit": (self._exit, "exit [終了コード]", "シェルを終了する"),
         }
 
         # 「|」や「>」とは組み合わせられないコマンド
-        self.standalone = {"cd", "exit", "ai", "why"}
+        self.standalone = {"cd", "exit", "ai", "why", "improve", "undo"}
         # 後ろに文章を書くコマンド。記号を解釈せず、入力をそのまま渡す
-        self.takes_text = {"ai"}
-        # AIを使うコマンド。自身の失敗は、whyで調べる対象にしない
-        self.uses_ai = {"ai", "why"}
+        self.takes_text = {"ai", "improve"}
+        # AIに関わるコマンド。自身の失敗はwhyで調べる対象にせず、aiの提案でも使わない
+        self.ai_commands = {"ai", "why", "improve", "undo"}
+
+        self.feature_file = improver.FeatureFile(FEATURES_PATH)
+        self.features: dict[str, improver.Feature] = {}
+        try:
+            self.features = self.feature_file.load()
+        except improver.ImproveError as e:
+            self.error(str(e))
 
     # ---- 入力のループ ----
 
@@ -126,7 +138,7 @@ class Shell:
 
     def command_names(self) -> list[str]:
         """シェル自身が持つコマンドの名前。"""
-        return [*self.builtins, *filer.COMMANDS, *self.aliases]
+        return [*self.builtins, *filer.COMMANDS, *self.features, *self.aliases]
 
     def _setup_input(self) -> None:
         try:
@@ -209,7 +221,7 @@ class Shell:
         self.last_status = status
         # aiが実行したコマンドの失敗は、その実行の中で記録されている
         is_recorded = self.last_failure is not previous_failure
-        if status != 0 and not is_recorded and name not in self.uses_ai:
+        if status != 0 and not is_recorded and name not in self.ai_commands:
             stderr = self._stderr.decode(_encoding(), errors="replace")
             self.last_failure = Failure(line, status, stderr)
         return status
@@ -223,7 +235,10 @@ class Shell:
     # ---- 「|」と「>」でつないだコマンドの実行 ----
 
     def _is_internal(self, name: str) -> bool:
-        return name in self.builtins or name in filer.COMMANDS
+        return any(
+            name in commands
+            for commands in (self.builtins, filer.COMMANDS, self.features)
+        )
 
     def _parse(self, line: str) -> list[parser.Pipeline]:
         pipelines = parser.parse(line, os.environ, self.aliases)
@@ -358,9 +373,15 @@ class Shell:
         """結果を画面に表示する。"""
         if args[0] in self.builtins:
             return self.builtins[args[0]][0](args[1:])
-        status, text = self._run_filer(args)
+        status, text = self._run_function(args)
         print(text, end="")
         return status
+
+    def _run_function(self, args: list[str]) -> tuple[int, str]:
+        """結果を文字列で返すコマンドを実行する。"""
+        if args[0] in filer.COMMANDS:
+            return self._run_filer(args)
+        return self._run_feature(args)
 
     def _capture(self, args: list[str]) -> tuple[int, bytes]:
         """結果を画面に出さず、次のコマンドやファイルに渡すために受け取る。"""
@@ -369,7 +390,7 @@ class Shell:
                 status = self.builtins[args[0]][0](args[1:])
             text = captured.getvalue()
         else:
-            status, text = self._run_filer(args)
+            status, text = self._run_function(args)
         # 文字コードで表せないファイル名があっても、失敗させない
         errors = "backslashreplace" if os.name == "nt" else "surrogateescape"
         return status, text.encode(_encoding(), errors=errors)
@@ -396,6 +417,16 @@ class Shell:
             self.error(f"{name}: {filer.describe(e)}")
             return EXIT_ERROR, ""
         return 0, result + "\n" if result else ""
+
+    def _run_feature(self, args: list[str]) -> tuple[int, str]:
+        name = args[0]
+        try:
+            result = self.features[name](args[1:])
+        except (Exception, SystemExit) as e:  # sys.exitでシェルごと終わらせない
+            self.error(f"{name}: {type(e).__name__}: {e}")
+            return EXIT_ERROR, ""
+        text = "" if result is None else str(result)
+        return 0, text + "\n" if text and not text.endswith("\n") else text
 
     # ---- 外部コマンド ----
 
@@ -472,8 +503,8 @@ class Shell:
         if command is None:
             return EXIT_ERROR
         print(f"提案: {command}")
-        if command.split()[0] in self.uses_ai:
-            self.error("ai: AIを使うコマンドは実行できません")
+        if command.split()[0] in self.ai_commands:
+            self.error("ai: AIに関わるコマンドは実行できません")
             return EXIT_ERROR
         try:
             pipelines = self._parse(command)
@@ -508,6 +539,50 @@ class Shell:
         print(text)
         return 0
 
+    def _improve(self, args: list[str]) -> int:
+        if not args:
+            return self._usage("improve")
+        code = self._ask_ai(
+            improver.write_feature, " ".join(args), self.command_names()
+        )
+        if code is None:
+            return EXIT_ERROR
+        print(f"\n{code}\n")
+        try:
+            name = improver.check(code)
+            # OSにあるコマンドも、同じ名前を追加すると使えなくなる
+            if name in self.command_names() or shutil.which(name):
+                raise improver.ImproveError(f"{name} というコマンドはすでにあります")
+            for risk in improver.find_risks(code):
+                print(f"注意: ファイルの変更や通信などをする可能性があります: {risk}")
+            message = f"コマンド {name} を追加します。"
+            if not filer.confirmed(self.confirm, message):
+                raise improver.ImproveError("追加を中止しました")
+            self.features = self.feature_file.add(code)
+        except (improver.ImproveError, OSError) as e:
+            self.error(f"improve: {e}")
+            return EXIT_ERROR
+        print(f"追加しました: {name}")
+        return 0
+
+    def _undo(self, args: list[str]) -> int:
+        if args:
+            return self._usage("undo")
+        try:
+            added = self.feature_file.last_added()
+            if added is None:
+                raise improver.ImproveError("取り消せるコマンドはありません")
+            print(f"\n{added.code}\n")
+            message = f"コマンド {added.name} を取り消します。"
+            if not filer.confirmed(self.confirm, message):
+                raise improver.ImproveError("取り消しを中止しました")
+            self.features = self.feature_file.remove_last()
+        except (improver.ImproveError, OSError) as e:
+            self.error(f"undo: {e}")
+            return EXIT_ERROR
+        print(f"取り消しました: {added.name}")
+        return 0
+
     def _ask_ai(self, function: Callable[..., str], *args) -> str | None:
         """AIに問い合わせる。失敗したらエラーを表示してNoneを返す。"""
         print("AIに問い合わせています...", flush=True)
@@ -533,6 +608,11 @@ class Shell:
         print("ファイル操作:")
         for command in filer.COMMANDS.values():
             print(f"  {command.usage} : {command.description}")
+        if self.features:
+            print("追加したコマンド:")
+            for name, function in self.features.items():
+                lines = (function.__doc__ or "").strip().splitlines() or ["(説明なし)"]
+                print(f"  {name} : {lines[0]}")
         print("それ以外の入力は、外部コマンドとして実行します。")
         print("コマンドの組み合わせ:")
         print("  A | B : Aの結果をBに渡す")
