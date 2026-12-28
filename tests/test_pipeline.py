@@ -101,7 +101,7 @@ def test_write_and_append(shell, work, capfd):
 def test_write_result_of_shell_commands(shell, work, capfd):
     for command in ("ls", "tree", "help"):
         assert shell.run_line(f"{command} >> list.txt") == 0
-    text = (work / "list.txt").read_bytes().decode(my_shell._encoding())
+    text = (work / "list.txt").read_text("utf-8")
     assert "a.txt" in text and "└── " in text and "組み込みコマンド" in text
     assert capfd.readouterr().out == ""
 
@@ -240,3 +240,24 @@ def test_broken_builtin_in_pipe_stops_processes(shell, capfd):
     started = time.monotonic()
     assert shell.run_line(f"{wait} | broken") == 1
     assert time.monotonic() - started < 20
+
+
+def test_text_survives_encoding_without_japanese(shell, work, monkeypatch, capfd):
+    """英語版のWindowsのような、日本語を表せない文字コードでも化けない。"""
+    monkeypatch.setattr(my_shell, "_encoding", lambda: "cp1252")
+    assert shell.run_line("tree > tree.txt") == 0
+    assert "└── " in (work / "tree.txt").read_text("utf-8")
+    shell.run_line("view missing")
+    assert "見つかりません" in shell.last_failure.stderr
+    assert shell.run_line(f"tree | {UPPER}") == 0  # 表せない文字でも失敗しない
+
+
+def test_split_characters_in_stderr_are_recorded(shell, monkeypatch, capfd):
+    monkeypatch.setattr(my_shell, "_encoding", lambda: "utf-8")
+    code = (
+        "import sys, time; e = sys.stderr.buffer\n"
+        "for b in 'あい'.encode(): e.write(bytes([b])); e.flush(); time.sleep(0.02)\n"
+        "sys.exit(1)"
+    )
+    shell.run_line(python(code))
+    assert shell.last_failure.stderr == "あい"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import io
 import locale
@@ -32,7 +33,7 @@ EXIT_NOT_FOUND = 127
 EXIT_INTERRUPTED = 130
 
 # 記録するエラー出力の上限。大量に出力するコマンドでメモリを使い切らないため
-MAX_STDERR_BYTES = 64 * 1024
+MAX_STDERR_CHARS = 64 * 1024
 
 FEATURES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "features.py")
 
@@ -69,7 +70,8 @@ class Shell:
         self.aliases: dict[str, str] = {}
         self._paint = prompt.plain
         self._two_line_prompt = False
-        self._stderr = bytearray()  # 実行中のコマンドのエラー出力
+        self._stderr = ""  # 実行中のコマンドのエラー出力
+        self._stderr_lock = threading.Lock()  # 「|」では複数のコマンドが同時に書く
         # コマンド名: (関数, 使い方, 説明)
         self.builtins: dict[str, tuple[Callable[[list[str]], int], str, str]] = {
             "cd": (self._cd, "cd [フォルダ]", "作業フォルダを移動する(省略時はホーム)"),
@@ -188,7 +190,7 @@ class Shell:
 
     def run_line(self, line: str) -> int:
         """1行を実行して終了コードを返す。例外が起きても外には出さない。"""
-        self._stderr.clear()
+        self._stderr = ""
         name, *text = line.split(maxsplit=1) or [""]
         previous_failure = self.last_failure
         try:
@@ -215,15 +217,13 @@ class Shell:
         # aiが実行したコマンドの失敗は、その実行の中で記録されている
         is_recorded = self.last_failure is not previous_failure
         if status != 0 and not is_recorded and name not in self.ai_commands:
-            stderr = self._stderr.decode(_encoding(), errors="replace")
-            self.last_failure = Failure(line, status, stderr)
+            self.last_failure = Failure(line, status, self._stderr)
         return status
 
     def error(self, message: str) -> None:
         """シェル自身のエラーを表示し、失敗の情報としても記録する。"""
         ui.show_error(message)
-        text = f"myshell: {message}\n"
-        self._record_stderr(text.encode(_encoding(), errors="replace"))
+        self._record_stderr(f"myshell: {message}\n")
 
     # ---- 「|」と「>」でつないだコマンドの実行 ----
 
@@ -300,7 +300,7 @@ class Shell:
         sys.stdout.flush()
         processes: list[subprocess.Popen] = []
         threads: list[threading.Thread] = []
-        source: IO[bytes] | bytes | None = None  # 次のコマンドに渡すもの
+        source: IO[bytes] | str | None = None  # 次のコマンドに渡すもの
         status = 0
         try:
             for i, (args, path) in enumerate(zip(commands, paths)):
@@ -319,7 +319,7 @@ class Shell:
                     stdout = subprocess.DEVNULL  # シェル自身のコマンドは入力を読まない
                 else:
                     stdout = subprocess.PIPE
-                has_data = isinstance(source, bytes)
+                has_data = isinstance(source, str)
                 try:
                     process = subprocess.Popen(
                         [path, *args[1:]],
@@ -376,7 +376,7 @@ class Shell:
             return self._run_filer(args)
         return self._run_feature(args)
 
-    def _capture(self, args: list[str]) -> tuple[int, bytes]:
+    def _capture(self, args: list[str]) -> tuple[int, str]:
         """結果を画面に出さず、次のコマンドやファイルに渡すために受け取る。"""
         if args[0] in self.builtins:
             with contextlib.redirect_stdout(io.StringIO()) as captured:
@@ -386,16 +386,15 @@ class Shell:
             status, text = self._run_function(args)
             if text and not text.endswith("\n"):
                 text += "\n"
-        # 文字コードで表せないファイル名があっても、失敗させない
-        errors = "backslashreplace" if os.name == "nt" else "surrogateescape"
-        return status, text.encode(_encoding(), errors=errors)
+        return status, text
 
     @staticmethod
-    def _write_result(data: bytes, output: IO[bytes] | None) -> None:
+    def _write_result(text: str, output: IO[bytes] | None) -> None:
         if output is not None:
-            output.write(data)
+            # OSの種類に関係なくUTF-8で書く。viewで読むときの文字コードと同じ
+            output.write(text.encode("utf-8", errors="surrogateescape"))
         else:
-            print(data.decode(_encoding(), errors="replace"), end="")
+            print(text, end="")
 
     def _run_filer(self, args: list[str]) -> tuple[int, str]:
         name = args[0]
@@ -438,15 +437,17 @@ class Shell:
 
     def _tee_stderr(self, stream) -> None:
         """外部コマンドのエラー出力を、届いた順に画面へ流しながら記録する。"""
+        # 文字の途中で区切られたデータが届いても、正しく文字に戻す
+        decoder = codecs.getincrementaldecoder(_encoding())(errors="replace")
         with stream:
             while data := os.read(stream.fileno(), 4096):
-                self._record_stderr(data)
+                self._record_stderr(decoder.decode(data))
                 sys.stderr.buffer.write(data)
                 sys.stderr.buffer.flush()
 
-    def _record_stderr(self, data: bytes) -> None:
-        self._stderr += data
-        del self._stderr[:-MAX_STDERR_BYTES]
+    def _record_stderr(self, text: str) -> None:
+        with self._stderr_lock:
+            self._stderr = (self._stderr + text)[-MAX_STDERR_CHARS:]
 
     # ---- 組み込みコマンド ----
 
@@ -672,8 +673,13 @@ def _start_thread(target: Callable, *args) -> threading.Thread:
     return thread
 
 
-def _feed(stream: IO[bytes], data: bytes) -> None:
+def _feed(stream: IO[bytes], text: str) -> None:
     """コマンドの標準入力に渡す。途中で読むのをやめられても、エラーにしない。"""
+    try:
+        data = text.encode(_encoding(), errors="surrogateescape")
+    except UnicodeEncodeError:  # 文字コードで表せない文字がある
+        data = text.encode(_encoding(), errors="backslashreplace")
+    # 必ず閉じる。開いたままだと、受け取る側のコマンドが終わらない
     with contextlib.suppress(OSError):
         stream.write(data)
     with contextlib.suppress(OSError):
