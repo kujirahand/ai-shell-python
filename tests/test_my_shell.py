@@ -8,20 +8,6 @@ import my_shell
 from my_shell import Shell
 
 
-@pytest.fixture
-def home(tmp_path, monkeypatch):
-    """作業フォルダとホームを一時フォルダに差し替える。"""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    monkeypatch.chdir(tmp_path)
-    return tmp_path
-
-
-@pytest.fixture
-def shell(home):
-    return Shell()
-
-
 def python(code, *args):
     """Pythonを外部コマンドとして動かす入力行を作る。"""
     quote = (lambda s: f'"{s}"') if os.name == "nt" else shlex.quote

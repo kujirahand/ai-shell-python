@@ -12,6 +12,8 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import filer
+
 EXIT_ERROR = 1
 EXIT_USAGE = 2
 EXIT_CANNOT_EXECUTE = 126
@@ -120,7 +122,28 @@ class Shell:
         builtin = self.builtins.get(args[0])
         if builtin:
             return builtin[0](args[1:])
+        if args[0] in filer.COMMANDS:
+            return self._run_filer(args)
         return self._run_external(args)
+
+    def _run_filer(self, args: list[str]) -> int:
+        name = args[0]
+        command = filer.COMMANDS[name]
+        try:
+            result = command.run(args[1:], self.confirm)
+        except filer.UsageError as e:
+            self.error(f"{name}: {e}(使い方: {command.usage})")
+            return EXIT_USAGE
+        except filer.FilerError as e:
+            self.error(f"{name}: {e}")
+            return EXIT_ERROR
+        except OSError as e:
+            where = f"{e.filename}: " if e.filename else ""
+            self.error(f"{name}: {where}{e.strerror or e}")
+            return EXIT_ERROR
+        if result:
+            print(result)
+        return 0
 
     def _run_external(self, args: list[str]) -> int:
         # Windowsの.cmdなども見つけられるように、実体のパスを調べてから起動する
@@ -198,6 +221,9 @@ class Shell:
         print("組み込みコマンド:")
         for _, usage, description in self.builtins.values():
             print(f"  {usage} : {description}")
+        print("ファイル操作:")
+        for command in filer.COMMANDS.values():
+            print(f"  {command.usage} : {command.description}")
         print("それ以外の入力は、外部コマンドとして実行します。")
         return 0
 
@@ -232,6 +258,8 @@ def _encoding() -> str:
 
 
 def main() -> int:
+    # 画面の文字コードで表せないファイル名があっても、表示を失敗させない
+    sys.stdout.reconfigure(errors="backslashreplace")
     return Shell().loop()
 
 
