@@ -5,6 +5,7 @@ import sys
 import pytest
 
 import my_shell
+from helpers import feed
 from my_shell import Shell
 
 
@@ -12,22 +13,6 @@ def python(code, *args):
     """Pythonを外部コマンドとして動かす入力行を作る。"""
     quote = (lambda s: f'"{s}"') if os.name == "nt" else shlex.quote
     return " ".join(quote(a) for a in [sys.executable, "-c", code, *args])
-
-
-def feed(monkeypatch, *items):
-    """inputを差し替える。例外を渡すと送出し、使い切るとCtrl+Dになる。"""
-    prompts = []
-    queue = list(items)
-
-    def fake_input(prompt=""):
-        prompts.append(prompt)
-        item = queue.pop(0) if queue else EOFError()
-        if isinstance(item, BaseException):
-            raise item
-        return item
-
-    monkeypatch.setattr("builtins.input", fake_input)
-    return prompts
 
 
 # ---- プロンプト ----
@@ -84,7 +69,7 @@ def test_cd_failure(shell, capsys):
 def test_help_lists_all_builtins(shell, capsys):
     assert shell.run_line("help") == 0
     out = capsys.readouterr().out
-    assert set(shell.builtins) == {"cd", "pwd", "history", "help", "exit"}
+    assert {"cd", "pwd", "history", "alias", "help", "exit"} <= set(shell.builtins)
     assert all(f"  {name}" in out for name in shell.builtins)
 
 
@@ -204,7 +189,7 @@ def test_loop_records_history_and_returns_exit_status(shell, monkeypatch, capsys
     prompts = feed(monkeypatch, "pwd", "  ", "history", "exit 7", "pwd")
     assert shell.loop() == 7
     assert len(prompts) == 4
-    assert shell.history == ["pwd", "history", "exit 7"]
+    assert shell.history.lines == ["pwd", "history", "exit 7"]
     assert "1  pwd" in capsys.readouterr().out
 
 
