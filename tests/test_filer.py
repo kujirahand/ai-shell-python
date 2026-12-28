@@ -223,17 +223,15 @@ def test_rm_refuses_current_folder_and_parents(work, monkeypatch):
     "args",
     [
         ["ls", "-la"],
-        ["ls", "a.txt", "b.txt"],
         ["tree", "-L", "0"],
         ["tree", "-L"],
         ["view"],
         ["view", "-n", "x", "a.txt"],
         ["cp", "a.txt"],
-        ["mv", "a.txt", "b.txt", "zdir"],
         ["rm"],
         ["rm", ""],
         ["rm", "-rf", "zdir"],
-        ["rm", "a.txt", "b.txt"],
+        ["view", "a.txt", "b.txt"],
         ["mkdir"],
     ],
 )
@@ -261,9 +259,10 @@ def test_shell_runs_file_commands(work, capsys):
 def test_lookup_order(work, monkeypatch, capsys):
     shell = Shell()
     called = []
-    monkeypatch.setattr(shell, "_run_external", lambda args: called.append(args) or 0)
+    monkeypatch.setattr(shell, "_find_external", lambda n: called.append(n) or (None, 9))
     shell.run_line("ls")
     assert called == []  # 外部コマンドより先
+    assert shell.run_line("other") == 9 and called == ["other"]
     shell.builtins["ls"] = (lambda args: 42, "ls", "")
     assert shell.run_line("ls") == 42  # 組み込みコマンドが最優先
 

@@ -7,6 +7,8 @@ import re
 from collections.abc import Iterable
 from typing import NamedTuple
 
+import parser
+
 SEPARATORS = os.sep + (os.altsep or "")
 # 引用符なしで書くときに、エスケープが必要な文字
 SPECIAL = re.compile(r"""[\s\\'"|&;<>()$*?`#]""")
@@ -25,8 +27,8 @@ class Word(NamedTuple):
 
 
 def last_word(line: str) -> Word:
-    """my_shell.split_lineと同じ規則で、行の最後の単語を取り出す。"""
-    escape = "" if os.name == "nt" else "\\"
+    """parser.tokenizeと同じ規則で、行の最後の単語を取り出す。"""
+    escape = parser.ESCAPE
     start = len(line)
     words = 0
     in_word = False
@@ -37,6 +39,12 @@ def last_word(line: str) -> Word:
         char = line[i]
         if not quote and char.isspace():
             in_word = False
+            i += 1
+            continue
+        if not quote and char in "|&;<>":
+            in_word = False
+            # 「|」や「&&」の後は新しいコマンド、「>」の後はファイル名
+            words = max(words, 1) if char in "<>" else 0
             i += 1
             continue
         if not in_word:
@@ -90,7 +98,10 @@ def _path_candidates(word: Word) -> list[str]:
     prefix = os.path.normcase(word.name)
     found = []
     try:
-        with os.scandir(os.path.expanduser(word.folder) or ".") as entries:
+        folder = word.folder
+        if word.folder_raw.startswith("~"):  # 引用符の中の「~」は展開しない
+            folder = os.path.expanduser(folder)
+        with os.scandir(folder or ".") as entries:
             for entry in entries:
                 if not os.path.normcase(entry.name).startswith(prefix):
                     continue
@@ -146,4 +157,6 @@ def _quoted(word: Word, name: str, is_dir: bool) -> str | None:
         return f'"{word.folder_raw}{name}' + (os.sep if is_dir else '" ')
     if os.name != "nt":
         name = SPECIAL.sub(r"\\\g<0>", name)
+        if name.startswith("~") and not word.folder_raw:
+            name = "\\" + name
     return word.folder_raw + name + (os.sep if is_dir else " ")

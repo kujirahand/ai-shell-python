@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import locale
 import os
 import shlex
@@ -11,10 +13,12 @@ import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import IO
 
 import completer
 import filer
 import line_editor
+import parser
 import prompt
 from history import History
 
@@ -37,14 +41,12 @@ class Failure:
     stderr: str
 
 
-def split_line(line: str) -> list[str]:
-    """1行を引数のリストに分ける。引用符が閉じていなければValueError。"""
-    lexer = shlex.shlex(line, posix=True, punctuation_chars=False)
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    if os.name == "nt":
-        lexer.escape = ""  # C:\work のようなパスをそのまま入力できるようにする
-    return list(lexer)
+def ask(message: str) -> str:
+    """質問文を表示して、答えを読む。"""
+    # 改行を含むプロンプトはlibeditで表示が乱れるので、最後の行だけを渡す
+    head, newline, last = message.rpartition("\n")
+    print(head, end=newline, flush=True)
+    return input(last)
 
 
 class Shell:
@@ -56,7 +58,7 @@ class Shell:
 
     def __init__(
         self,
-        confirm: Callable[[str], str] = input,
+        confirm: Callable[[str], str] = ask,
         history_path: str | None = None,
     ) -> None:
         self.confirm = confirm
@@ -77,6 +79,9 @@ class Shell:
             "help": (self._help, "help", "コマンドの一覧を表示する"),
             "exit": (self._exit, "exit [終了コード]", "シェルを終了する"),
         }
+
+        # 「|」や「>」とは組み合わせられないコマンド
+        self.standalone = {"cd", "exit"}
 
     # ---- 入力のループ ----
 
@@ -170,15 +175,19 @@ class Shell:
         """1行を実行して終了コードを返す。例外が起きても外には出さない。"""
         self._stderr.clear()
         try:
-            args = split_line(line)
-            if not args:
+            pipelines = parser.parse(line, os.environ, self.aliases)
+            if not pipelines:
                 return self.last_status
-            status = self._execute(args)
+            self._check(pipelines)
+            for pipeline in pipelines:
+                status = self._run_pipeline(pipeline)
+                if status != 0 or not self.running:
+                    break
         except KeyboardInterrupt:
             print()
             status = EXIT_INTERRUPTED
-        except ValueError as e:
-            self.error(f"入力を解釈できません: {e}")
+        except parser.ParseError as e:
+            self.error(f"入力の誤り: {e}")
             status = EXIT_USAGE
         except Exception as e:
             self.error(f"{type(e).__name__}: {e}")
@@ -195,63 +204,124 @@ class Shell:
         print(text, end="", file=sys.stderr, flush=True)
         self._record_stderr(text.encode(_encoding(), errors="replace"))
 
-    def _expand_alias(self, args: list[str]) -> list[str]:
-        """先頭の単語を別名から元に戻す。同じ別名は一度だけ使い、循環を防ぐ。"""
-        used = set()
-        while args[0] in self.aliases and args[0] not in used:
-            used.add(args[0])
-            args = split_line(self.aliases[args[0]]) + args[1:]
-        return args
+    # ---- 「|」と「>」でつないだコマンドの実行 ----
 
-    def _execute(self, args: list[str]) -> int:
-        args = self._expand_alias(args)
-        builtin = self.builtins.get(args[0])
-        if builtin:
-            return builtin[0](args[1:])
-        if args[0] in filer.COMMANDS:
-            return self._run_filer(args)
-        return self._run_external(args)
+    def _is_internal(self, name: str) -> bool:
+        return name in self.builtins or name in filer.COMMANDS
 
-    def _run_filer(self, args: list[str]) -> int:
-        name = args[0]
-        command = filer.COMMANDS[name]
+    def _check(self, pipelines: list[parser.Pipeline]) -> None:
+        """実行を始める前に、組み合わせられないコマンドがないかを調べる。"""
+        for pipeline in pipelines:
+            if len(pipeline.commands) == 1 and pipeline.output is None:
+                continue
+            for command in pipeline.commands:
+                name = parser.expand_word(command[0])[0]
+                if name in self.standalone:
+                    raise parser.ParseError(f"{name} は「|」や「>」と一緒に使えません")
+
+    def _run_pipeline(self, pipeline: parser.Pipeline) -> int:
+        commands = [
+            [arg for word in command for arg in parser.expand_word(word)]
+            for command in pipeline.commands
+        ]
+        # 1つでも見つからなければ、どれも起動せず、ファイルにも書き込まない
+        paths: list[str | None] = []  # Noneはシェル自身のコマンド
+        for args in commands:
+            path = None
+            if not self._is_internal(args[0]):
+                path, status = self._find_external(args[0])
+                if path is None:
+                    return status
+            paths.append(path)
+
+        if pipeline.output is None:
+            if paths == [None]:
+                return self._run_internal(commands[0])
+            return self._run_stages(commands, paths, None)
+
+        [target] = parser.expand_word(pipeline.output)
+        overwrite = not pipeline.append and _is_existing_file(target)
+        if overwrite and not filer.confirmed(
+            self.confirm, f"ファイル {target} を上書きします。"
+        ):
+            self.error("上書きを中止しました")
+            return EXIT_ERROR
         try:
-            result = command.run(args[1:], self.confirm)
-        except filer.UsageError as e:
-            self.error(f"{name}: {e}(使い方: {command.usage})")
-            return EXIT_USAGE
-        except filer.FilerError as e:
-            self.error(f"{name}: {e}")
-            return EXIT_ERROR
+            output = open(target, "ab")
         except OSError as e:
-            where = f"{e.filename}: " if e.filename else ""
-            self.error(f"{name}: {where}{e.strerror or e}")
+            self.error(f"{target}: 書き込めません: {e.strerror}")
             return EXIT_ERROR
-        if result:
-            print(result)
-        return 0
+        with output:
+            # シェル自身のコマンドのときは、成功するまで元の内容を残す
+            is_external = paths[-1] is not None
+            if overwrite and is_external:
+                output.truncate(0)
+            return self._run_stages(
+                commands, paths, output, clear_output=overwrite and not is_external
+            )
 
-    def _run_external(self, args: list[str]) -> int:
-        # Windowsの.cmdなども見つけられるように、実体のパスを調べてから起動する
-        path = shutil.which(args[0])
-        if path is None:
-            if os.path.dirname(args[0]) and os.path.exists(args[0]):
-                self.error(f"{args[0]}: 実行できません")
-                return EXIT_CANNOT_EXECUTE
-            self.error(f"{args[0]}: コマンドが見つかりません")
-            return EXIT_NOT_FOUND
-
+    def _run_stages(
+        self,
+        commands: list[list[str]],
+        paths: list[str | None],
+        output: IO[bytes] | None,
+        clear_output: bool = False,
+    ) -> int:
+        """コマンドを順につないで起動し、最後のコマンドの終了コードを返す。"""
         sys.stdout.flush()
+        processes: list[subprocess.Popen] = []
+        threads: list[threading.Thread] = []
+        source: IO[bytes] | bytes | None = None  # 次のコマンドに渡すもの
+        status = 0
         try:
-            process = subprocess.Popen([path, *args[1:]], stderr=subprocess.PIPE)
-        except OSError as e:
-            self.error(f"{args[0]}: 実行できません: {e}")
-            return EXIT_CANNOT_EXECUTE
+            for i, (args, path) in enumerate(zip(commands, paths)):
+                is_last = i == len(commands) - 1
+                if path is None:
+                    status, source = self._capture(args)
+                    if is_last and (status == 0 or source):
+                        if clear_output:
+                            output.truncate(0)
+                        self._write_result(source, output)
+                    continue
 
-        reader = threading.Thread(
-            target=self._tee_stderr, args=(process.stderr,), daemon=True
-        )
-        reader.start()
+                if is_last:
+                    stdout = output
+                elif paths[i + 1] is None:
+                    stdout = subprocess.DEVNULL  # シェル自身のコマンドは入力を読まない
+                else:
+                    stdout = subprocess.PIPE
+                has_data = isinstance(source, bytes)
+                try:
+                    process = subprocess.Popen(
+                        [path, *args[1:]],
+                        stdin=subprocess.PIPE if has_data else source,
+                        stdout=stdout,
+                        stderr=subprocess.PIPE,
+                    )
+                except OSError as e:
+                    self.error(f"{args[0]}: 実行できません: {e}")
+                    _terminate(processes)
+                    return EXIT_CANNOT_EXECUTE
+                finally:
+                    # 開いたままだと、後のコマンドが先に終わっても前が終わらない
+                    if source is not None and not has_data:
+                        source.close()
+                processes.append(process)
+                threads.append(_start_thread(self._tee_stderr, process.stderr))
+                if has_data:
+                    _start_thread(_feed, process.stdin, source)
+                source = process.stdout
+        except BaseException:
+            _terminate(processes)
+            raise
+
+        codes = [self._wait(process) for process in processes]
+        for thread in threads:
+            # 裏で動き続ける孫プロセスが出力先を握っていても、待ち続けない
+            thread.join(timeout=1)
+        return status if paths[-1] is None else codes[-1]
+
+    def _wait(self, process: subprocess.Popen) -> int:
         while True:
             try:
                 status = process.wait()
@@ -259,9 +329,66 @@ class Shell:
             except KeyboardInterrupt:
                 # Ctrl+Cは子プロセスにも届く。どう終わるかは子に任せて待つ
                 print()
-        # 裏で動き続ける孫プロセスが出力先を握っていても、待ち続けない
-        reader.join(timeout=1)
         return 128 - status if status < 0 else status  # 負の値はシグナルでの終了
+
+    # ---- シェル自身のコマンドの実行 ----
+
+    def _run_internal(self, args: list[str]) -> int:
+        """結果を画面に表示する。"""
+        if args[0] in self.builtins:
+            return self.builtins[args[0]][0](args[1:])
+        status, text = self._run_filer(args)
+        print(text, end="")
+        return status
+
+    def _capture(self, args: list[str]) -> tuple[int, bytes]:
+        """結果を画面に出さず、次のコマンドやファイルに渡すために受け取る。"""
+        if args[0] in self.builtins:
+            with contextlib.redirect_stdout(io.StringIO()) as captured:
+                status = self.builtins[args[0]][0](args[1:])
+            text = captured.getvalue()
+        else:
+            status, text = self._run_filer(args)
+        # 文字コードで表せないファイル名があっても、失敗させない
+        errors = "backslashreplace" if os.name == "nt" else "surrogateescape"
+        return status, text.encode(_encoding(), errors=errors)
+
+    @staticmethod
+    def _write_result(data: bytes, output: IO[bytes] | None) -> None:
+        if output is not None:
+            output.write(data)
+        else:
+            print(data.decode(_encoding(), errors="replace"), end="")
+
+    def _run_filer(self, args: list[str]) -> tuple[int, str]:
+        name = args[0]
+        command = filer.COMMANDS[name]
+        try:
+            result = command.run(args[1:], self.confirm)
+        except filer.UsageError as e:
+            self.error(f"{name}: {e}(使い方: {command.usage})")
+            return EXIT_USAGE, ""
+        except filer.FilerError as e:
+            self.error(f"{name}: {e}")
+            return EXIT_ERROR, ""
+        except OSError as e:
+            self.error(f"{name}: {filer.describe(e)}")
+            return EXIT_ERROR, ""
+        return 0, result + "\n" if result else ""
+
+    # ---- 外部コマンド ----
+
+    def _find_external(self, name: str) -> tuple[str | None, int]:
+        """実体のパスを探す。見つからなければ、Noneと終了コードを返す。"""
+        # Windowsの.cmdなども見つけられるように、実体のパスを調べてから起動する
+        path = shutil.which(name)
+        if path is not None:
+            return path, 0
+        if os.path.dirname(name) and os.path.exists(name):
+            self.error(f"{name}: 実行できません")
+            return None, EXIT_CANNOT_EXECUTE
+        self.error(f"{name}: コマンドが見つかりません")
+        return None, EXIT_NOT_FOUND
 
     def _tee_stderr(self, stream) -> None:
         """外部コマンドのエラー出力を、届いた順に画面へ流しながら記録する。"""
@@ -280,7 +407,7 @@ class Shell:
     def _cd(self, args: list[str]) -> int:
         if len(args) > 1:
             return self._usage("cd")
-        target = os.path.expanduser(args[0] if args else "~")
+        target = args[0] if args else os.path.expanduser("~")
         try:
             os.chdir(target)
         except OSError as e:
@@ -306,7 +433,8 @@ class Shell:
         for arg in args or sorted(self.aliases):
             name, equal, value = arg.partition("=")
             if equal:
-                if not name or not split_line(value) or any(c.isspace() for c in name):
+                valid_name = name and not any(c.isspace() for c in name)
+                if not valid_name or not parser.tokenize(value):
                     return self._usage("alias")
                 self.aliases[name] = value
             elif name in self.aliases:
@@ -326,6 +454,14 @@ class Shell:
         for command in filer.COMMANDS.values():
             print(f"  {command.usage} : {command.description}")
         print("それ以外の入力は、外部コマンドとして実行します。")
+        print("コマンドの組み合わせ:")
+        print("  A | B : Aの結果をBに渡す")
+        print("  A > ファイル : 結果を書き込む(上書きの前に確認する)")
+        print("  A >> ファイル : 結果を末尾に追記する")
+        print("  A && B : Aが成功したときだけBを実行する")
+        print("  * と ? : 条件に合うファイルを指定する(例: ls *.txt)")
+        print("  $名前 : 環境変数の値に置き換える(例: ls $HOME)")
+        print("  引用符で囲んだ記号は、ただの文字として扱います。")
         return 0
 
     def _exit(self, args: list[str]) -> int:
@@ -352,6 +488,33 @@ class Shell:
             return "~"
         prefix = home.rstrip(os.sep) + os.sep
         return f"~{os.sep}{cwd[len(prefix):]}" if cwd.startswith(prefix) else cwd
+
+
+def _is_existing_file(path: str) -> bool:
+    """上書きすると内容が失われるファイルならTrue。/dev/nullなどは含まない。"""
+    return os.path.isfile(path) or (os.path.islink(path) and not os.path.exists(path))
+
+
+def _start_thread(target: Callable, *args) -> threading.Thread:
+    thread = threading.Thread(target=target, args=args, daemon=True)
+    thread.start()
+    return thread
+
+
+def _feed(stream: IO[bytes], data: bytes) -> None:
+    """コマンドの標準入力に渡す。途中で読むのをやめられても、エラーにしない。"""
+    with contextlib.suppress(OSError):
+        stream.write(data)
+    with contextlib.suppress(OSError):
+        stream.close()
+
+
+def _terminate(processes: list[subprocess.Popen]) -> None:
+    for process in processes:
+        if process.stdout is not None:
+            process.stdout.close()
+        process.terminate()
+        process.wait()
 
 
 def _encoding() -> str:

@@ -1,18 +1,11 @@
 import os
-import shlex
 import sys
 
 import pytest
 
 import my_shell
-from helpers import feed
+from helpers import feed, python
 from my_shell import Shell
-
-
-def python(code, *args):
-    """Pythonを外部コマンドとして動かす入力行を作る。"""
-    quote = (lambda s: f'"{s}"') if os.name == "nt" else shlex.quote
-    return " ".join(quote(a) for a in [sys.executable, "-c", code, *args])
 
 
 # ---- プロンプト ----
@@ -98,13 +91,6 @@ def test_quoted_argument_is_one_argument(shell, capfd):
     code = "import sys; print(sys.argv[1:])"
     assert shell.run_line(python(code) + " \"a b\" 'c  d' e") == 0
     assert capfd.readouterr().out.strip() == "['a b', 'c  d', 'e']"
-
-
-def test_shell_symbols_are_not_interpreted(shell, home, capfd):
-    code = "import sys; print(sys.argv[1:])"
-    shell.run_line(python(code) + " # > out.txt")
-    assert capfd.readouterr().out.strip() == "['#', '>', 'out.txt']"
-    assert not (home / "out.txt").exists()
 
 
 def test_command_not_found(shell, capsys):
