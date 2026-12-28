@@ -22,6 +22,7 @@ import improver
 import line_editor
 import parser
 import prompt
+import ui
 from history import History
 
 EXIT_ERROR = 1
@@ -45,14 +46,6 @@ class Failure:
     stderr: str
 
 
-def ask(message: str) -> str:
-    """質問文を表示して、答えを読む。"""
-    # 改行を含むプロンプトはlibeditで表示が乱れるので、最後の行だけを渡す
-    head, newline, last = message.rpartition("\n")
-    print(head, end=newline, flush=True)
-    return input(last)
-
-
 class Shell:
     """シェルの本体。
 
@@ -63,7 +56,7 @@ class Shell:
 
     def __init__(
         self,
-        confirm: Callable[[str], str] = ask,
+        confirm: Callable[[str], str] = ui.ask,
         history_path: str | None = None,
         model: ai_helper.Model | None = None,
     ) -> None:
@@ -228,8 +221,8 @@ class Shell:
 
     def error(self, message: str) -> None:
         """シェル自身のエラーを表示し、失敗の情報としても記録する。"""
+        ui.show_error(message)
         text = f"myshell: {message}\n"
-        print(text, end="", file=sys.stderr, flush=True)
         self._record_stderr(text.encode(_encoding(), errors="replace"))
 
     # ---- 「|」と「>」でつないだコマンドの実行 ----
@@ -278,7 +271,7 @@ class Shell:
         [target] = parser.expand_word(pipeline.output)
         overwrite = not pipeline.append and _is_existing_file(target)
         if overwrite and not filer.confirmed(
-            self.confirm, f"ファイル {target} を上書きします。"
+            self.confirm, f"ファイル {target} を上書きします。", ui.OVERWRITE
         ):
             self.error("上書きを中止しました")
             return EXIT_ERROR
@@ -502,7 +495,7 @@ class Shell:
         command = self._ask_ai(ai_helper.suggest, " ".join(args), self._help_text())
         if command is None:
             return EXIT_ERROR
-        print(f"提案: {command}")
+        ui.show_proposal(command)
         if command.split()[0] in self.ai_commands:
             self.error("ai: AIに関わるコマンドは実行できません")
             return EXIT_ERROR
@@ -512,7 +505,7 @@ class Shell:
             self.error(f"ai: 提案されたコマンドは、このシェルでは使えません: {e}")
             return EXIT_ERROR
         for warning in ai_helper.find_warnings(pipelines):
-            print(f"注意: {warning}")
+            ui.show_warning(warning)
         if not filer.confirmed(self.confirm, "このコマンドを実行します。"):
             self.error("実行を中止しました")
             return EXIT_ERROR
@@ -526,7 +519,7 @@ class Shell:
         if failure is None:
             print("失敗したコマンドはありません。")
             return 0
-        print(f"失敗したコマンド: {failure.line} (終了コード {failure.status})")
+        ui.show_failure(failure.line, failure.status)
         text = self._ask_ai(
             ai_helper.explain,
             failure.line,
@@ -536,7 +529,7 @@ class Shell:
         )
         if text is None:
             return EXIT_ERROR
-        print(text)
+        ui.show_explanation(text)
         return 0
 
     def _improve(self, args: list[str]) -> int:
@@ -547,14 +540,14 @@ class Shell:
         )
         if code is None:
             return EXIT_ERROR
-        print(f"\n{code}\n")
+        ui.show_code(code)
         try:
             name = improver.check(code)
             # OSにあるコマンドも、同じ名前を追加すると使えなくなる
             if name in self.command_names() or shutil.which(name):
                 raise improver.ImproveError(f"{name} というコマンドはすでにあります")
             for risk in improver.find_risks(code):
-                print(f"注意: ファイルの変更や通信などをする可能性があります: {risk}")
+                ui.show_warning(f"ファイルの変更や通信などをする可能性があります: {risk}")
             message = f"コマンド {name} を追加します。"
             if not filer.confirmed(self.confirm, message):
                 raise improver.ImproveError("追加を中止しました")
@@ -562,7 +555,7 @@ class Shell:
         except (improver.ImproveError, OSError) as e:
             self.error(f"improve: {e}")
             return EXIT_ERROR
-        print(f"追加しました: {name}")
+        ui.show_success(f"追加しました: {name}")
         return 0
 
     def _undo(self, args: list[str]) -> int:
@@ -572,7 +565,7 @@ class Shell:
             added = self.feature_file.last_added()
             if added is None:
                 raise improver.ImproveError("取り消せるコマンドはありません")
-            print(f"\n{added.code}\n")
+            ui.show_code(added.code)
             message = f"コマンド {added.name} を取り消します。"
             if not filer.confirmed(self.confirm, message):
                 raise improver.ImproveError("取り消しを中止しました")
@@ -580,16 +573,16 @@ class Shell:
         except (improver.ImproveError, OSError) as e:
             self.error(f"undo: {e}")
             return EXIT_ERROR
-        print(f"取り消しました: {added.name}")
+        ui.show_success(f"取り消しました: {added.name}")
         return 0
 
     def _ask_ai(self, function: Callable[..., str], *args) -> str | None:
         """AIに問い合わせる。失敗したらエラーを表示してNoneを返す。"""
-        print("AIに問い合わせています...", flush=True)
         try:
-            if self.model is None:
-                self.model = ai_helper.create_model()
-            return function(self.model, *args)
+            with ui.waiting("AIに問い合わせています"):
+                if self.model is None:
+                    self.model = ai_helper.create_model()
+                return function(self.model, *args)
         except Exception as e:  # 通信、認証、返答の形など、どの失敗でも止まらない
             self.error(f"AIを利用できませんでした: {e}")
             return None
@@ -602,27 +595,44 @@ class Shell:
     def _help(self, args: list[str]) -> int:
         if args:
             return self._usage("help")
-        print("組み込みコマンド:")
-        for _, usage, description in self.builtins.values():
-            print(f"  {usage} : {description}")
-        print("ファイル操作:")
-        for command in filer.COMMANDS.values():
-            print(f"  {command.usage} : {command.description}")
-        if self.features:
-            print("追加したコマンド:")
-            for name, function in self.features.items():
-                lines = (function.__doc__ or "").strip().splitlines() or ["(説明なし)"]
-                print(f"  {name} : {lines[0]}")
-        print("それ以外の入力は、外部コマンドとして実行します。")
-        print("コマンドの組み合わせ:")
-        print("  A | B : Aの結果をBに渡す")
-        print("  A > ファイル : 結果を書き込む(上書きの前に確認する)")
-        print("  A >> ファイル : 結果を末尾に追記する")
-        print("  A && B : Aが成功したときだけBを実行する")
-        print("  * と ? : 条件に合うファイルを指定する(例: ls *.txt)")
-        print("  $名前 : 環境変数の値に置き換える(例: ls $HOME)")
-        print("  引用符で囲んだ記号は、ただの文字として扱います。")
+        ui.show_help(self._help_sections())
         return 0
+
+    def _help_sections(self) -> list[ui.Section]:
+        shell_rows, ai_rows = [], []
+        for name, (_, usage, description) in self.builtins.items():
+            rows = ai_rows if name in self.ai_commands else shell_rows
+            rows.append((usage, description))
+        sections = [
+            ui.Section("組み込みコマンド", shell_rows),
+            ui.Section("AIを使うコマンド", ai_rows),
+            ui.Section(
+                "ファイル操作",
+                [(c.usage, c.description) for c in filer.COMMANDS.values()],
+            ),
+        ]
+        if self.features:
+            rows = []
+            for name, function in self.features.items():
+                lines = (function.__doc__ or "").strip().splitlines()
+                rows.append((name, lines[0] if lines else "(説明なし)"))
+            sections.append(ui.Section("追加したコマンド", rows))
+        sections.append(
+            ui.Section(
+                "コマンドの組み合わせ",
+                [
+                    ("A | B", "Aの結果をBに渡す"),
+                    ("A > ファイル", "結果を書き込む(上書きの前に確認する)"),
+                    ("A >> ファイル", "結果を末尾に追記する"),
+                    ("A && B", "Aが成功したときだけBを実行する"),
+                    ("* と ?", "条件に合うファイルを指定する(例: ls *.txt)"),
+                    ("$名前", "環境変数の値に置き換える(例: ls $HOME)"),
+                ],
+                "引用符で囲んだ記号は、ただの文字として扱います。\n"
+                "上のコマンドにない入力は、外部コマンドとして実行します。",
+            )
+        )
+        return sections
 
     def _exit(self, args: list[str]) -> int:
         status = self.last_status

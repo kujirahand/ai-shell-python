@@ -5,9 +5,11 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from typing import TextIO
 
 CYAN = "36"
 MAGENTA = "35"
+YELLOW = "33"
 BOLD_RED = "1;31"
 
 MARK = "$ "  # プロンプトの終わり
@@ -36,8 +38,10 @@ def colored_for_readline(text: str, color: str) -> str:
     return f"\001\033[{color}m\002{text}\001\033[0m\002"
 
 
-def use_color() -> bool:
-    if "NO_COLOR" in os.environ or not sys.stdout.isatty():
+def use_color(stream: TextIO | None = None) -> bool:
+    """streamに色を付けて表示してよいか。省略時は標準出力を調べる。"""
+    stream = stream or sys.stdout
+    if "NO_COLOR" in os.environ or not stream.isatty():
         return False
     return os.name != "nt" or _enable_windows_color()
 
