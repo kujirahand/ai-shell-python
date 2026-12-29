@@ -33,12 +33,15 @@ def test_reinstall_replaces_own_file(folder):
     assert target.read_bytes() == content
 
 
-def test_other_command_is_kept(home, folder, capsys):
+@pytest.mark.parametrize(
+    "content", ["other", "#!/bin/sh\n# not the kai shell launcher\n# kai shell launcher\necho\n"]
+)
+def test_other_command_is_kept(home, folder, capsys, content):
     folder.mkdir(parents=True)
     target = folder / ("kai.cmd" if os.name == "nt" else "kai")
-    target.write_text("other")
+    target.write_text(content)
     assert install_shell.main() == 1
-    assert target.read_text() == "other"
+    assert target.read_text() == content
     assert "中止しました" in capsys.readouterr().err
 
 

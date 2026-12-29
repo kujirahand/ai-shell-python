@@ -25,8 +25,14 @@ class History:
         if os.path.exists(self.path):
             self.lines = self._read(self.path)[-MAX_LINES:]
         elif self.old_path and os.path.exists(self.old_path):
-            self.lines = self._read(self.old_path)[-MAX_LINES:]
-            self._write(self.lines, os.O_TRUNC)  # 元のファイルは残す
+            lines = self._read(self.old_path)[-MAX_LINES:]
+            try:
+                # 元のファイルは残す。O_APPENDは、書き終える前に別のシェルが
+                # 追記しても、その行を上書きしないため
+                self._write(lines, os.O_EXCL | os.O_APPEND)
+            except FileExistsError:  # 別のシェルが先に引き継いだ
+                lines = self._read(self.path)[-MAX_LINES:]
+            self.lines = lines
 
     def add(self, line: str) -> bool:
         """記録したらTrueを返す。空の行と、空白で始まる行は記録しない。"""

@@ -182,6 +182,25 @@ def test_main_takes_over_old_history_once(home, monkeypatch):
         assert new.stat().st_mode & 0o777 == 0o600
 
 
+def test_simultaneous_takeover_keeps_added_line(home, monkeypatch):
+    (home / "old").write_text("ls\n")
+    paths = str(home / "new"), str(home / "old")
+    first, second = History(*paths), History(*paths)
+    read = History._read
+
+    def read_while_other_shell_starts(path):
+        lines = read(path)
+        monkeypatch.setattr(History, "_read", staticmethod(read))
+        second.load()  # 読んでから書くまでの間に、別のシェルが引き継ぎと追記を済ませる
+        second.save("pwd")
+        return lines
+
+    monkeypatch.setattr(History, "_read", staticmethod(read_while_other_shell_starts))
+    first.load()
+    assert (home / "new").read_text() == "ls\npwd\n"
+    assert first.lines == ["ls", "pwd"]
+
+
 @pytest.mark.parametrize("has_new", [False, True])
 def test_main_tells_old_config_is_not_used(home, monkeypatch, capsys, has_new):
     (home / ".myshellrc").write_text('alias old="pwd"\n')
