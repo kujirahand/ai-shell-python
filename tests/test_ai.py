@@ -5,7 +5,7 @@ import pytest
 import ai_helper
 from ai_helper import AIError, create_model, extract_command, find_warnings
 from helpers import Confirm, FakeModel
-from my_shell import Shell
+from kai_shell import Shell
 from parser import parse
 
 
@@ -97,7 +97,7 @@ def test_warnings_see_through_aliases(home, capsys):
     ],
 )
 def test_model_config_from_home(home, monkeypatch, config_text, spec):
-    import my_shell
+    import kai_shell
     import llm_ai_api
 
     config = home / ".config" / "kai" / "config.toml"
@@ -114,7 +114,7 @@ def test_model_config_from_home(home, monkeypatch, config_text, spec):
     monkeypatch.setattr(llm_ai_api, "llm", fake_llm)
     inputs = iter(["pwd", "ai 場所を表示して", "y", "ai もう一度表示して", "y", "exit 0"])
     monkeypatch.setattr("builtins.input", lambda _: next(inputs))
-    assert my_shell.main() == 0
+    assert kai_shell.main() == 0
     assert calls == [(spec, ai_helper.TIMEOUT_SECONDS)]
 
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import sys
 
+import cli_model
+
 if sys.version_info >= (3, 11):
     import tomllib
 else:
@@ -51,16 +53,21 @@ def startup_commands(settings: dict) -> list[str]:
     return commands
 
 
-def model_spec(settings: dict) -> str | None:
-    """「プロバイダー:モデル」を返す。[ai]がなければNone。"""
+def ai_model(settings: dict) -> tuple[str, str] | None:
+    """プロバイダーとモデルを返す。[ai]がなければNone。
+
+    サブスクで使うプロバイダーだけは、モデルを省略でき、そのときは空文字列を返す。
+    """
     if "ai" not in settings:
         return None
     ai = settings["ai"]
-    values = [ai.get(k) for k in ("provider", "model")] if isinstance(ai, dict) else [None]
-    if all(isinstance(v, str) and v.strip() and v.isprintable() for v in values):
-        provider, model = (v.strip() for v in values)
-        if ":" not in provider:
-            return f"{provider}:{model}"
+    if isinstance(ai, dict):
+        provider, model = ai.get("provider"), ai.get("model")
+        if model is None and provider in list(cli_model.PROVIDERS):
+            return provider, ""
+        if all(isinstance(v, str) and v.strip() and v.isprintable() for v in (provider, model)):
+            if ":" not in provider:
+                return provider.strip(), model.strip()
     raise ConfigError("設定ファイルの [ai] に provider と model を文字列で指定してください")
 
 

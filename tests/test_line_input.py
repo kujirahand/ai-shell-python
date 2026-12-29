@@ -5,12 +5,12 @@ import sys
 
 import pytest
 
+import kai_shell
 import line_editor
-import my_shell
 import prompt
 from helpers import feed
 from history import MAX_LINES, History
-from my_shell import Shell
+from kai_shell import Shell
 
 # ---- 履歴 ----
 
@@ -162,7 +162,7 @@ def test_main_uses_files_in_home(home, monkeypatch, capsys):
     if not hasattr(sys.stdout, "reconfigure"):
         pytest.skip("標準出力を設定できない環境")
     feed(monkeypatch, "here", "exit 0")
-    assert my_shell.main() == 0
+    assert kai_shell.main() == 0
     assert os.getcwd() in capsys.readouterr().out
     assert (home / ".config" / "kai" / "history.txt").read_text() == "here\nexit 0\n"
 
@@ -175,7 +175,7 @@ def test_main_takes_over_old_history_once(home, monkeypatch):
         pytest.skip("標準出力を設定できない環境")
     for _ in range(2):  # 2回目は、もう引き継がない
         feed(monkeypatch, "exit 0")
-        assert my_shell.main() == 0
+        assert kai_shell.main() == 0
     assert new.read_text() == "ls\nexit 0\nexit 0\n"
     assert old.read_text() == "ls\n"
     if os.name != "nt":
@@ -209,7 +209,7 @@ def test_main_tells_old_config_is_not_used(home, monkeypatch, capsys, has_new):
     if not hasattr(sys.stdout, "reconfigure"):
         pytest.skip("標準出力を設定できない環境")
     feed(monkeypatch, "exit 0")
-    assert my_shell.main() == 0
+    assert kai_shell.main() == 0
     captured = capsys.readouterr()
     assert ("~/.myshellrc は使われません" in captured.out + captured.err) is not has_new
 

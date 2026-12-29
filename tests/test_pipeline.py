@@ -5,9 +5,9 @@ import time
 
 import pytest
 
-import my_shell
+import kai_shell
 from helpers import Confirm, feed, python
-from my_shell import Shell
+from kai_shell import Shell
 
 UPPER = python("import sys; sys.stdout.write(sys.stdin.read().upper())")
 
@@ -227,7 +227,7 @@ def test_cp_and_mv_change_nothing_on_conflict(shell, work, name):
 
 
 def test_alias_with_operators(shell, work, capfd):
-    shell.run_line(f"alias big={my_shell.shlex.quote('ls | ' + UPPER)}")
+    shell.run_line(f"alias big={kai_shell.shlex.quote('ls | ' + UPPER)}")
     assert shell.run_line("big") == 0
     assert "A.TXT" in capfd.readouterr().out
 
@@ -245,7 +245,7 @@ def test_broken_builtin_in_pipe_stops_processes(shell, capfd):
 
 def test_text_survives_encoding_without_japanese(shell, work, monkeypatch, capfd):
     """英語版のWindowsのような、日本語を表せない文字コードでも化けない。"""
-    monkeypatch.setattr(my_shell, "_encoding", lambda: "cp1252")
+    monkeypatch.setattr(kai_shell, "_encoding", lambda: "cp1252")
     assert shell.run_line("tree > tree.txt") == 0
     assert "└── " in (work / "tree.txt").read_text("utf-8")
     shell.run_line("view missing")
@@ -254,7 +254,7 @@ def test_text_survives_encoding_without_japanese(shell, work, monkeypatch, capfd
 
 
 def test_split_characters_in_stderr_are_recorded(shell, monkeypatch, capfd):
-    monkeypatch.setattr(my_shell, "_encoding", lambda: "utf-8")
+    monkeypatch.setattr(kai_shell, "_encoding", lambda: "utf-8")
     code = (
         "import sys, time; e = sys.stderr.buffer\n"
         "for b in 'あい'.encode(): e.write(bytes([b])); e.flush(); time.sleep(0.02)\n"

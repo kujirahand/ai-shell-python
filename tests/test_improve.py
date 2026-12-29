@@ -4,11 +4,11 @@ from pathlib import Path
 import pytest
 
 import improver
-import my_shell
+import kai_shell
 from completer import complete
 from helpers import Confirm, FakeModel
 from improver import ImproveError, PluginFolder, check, extract_code, find_risks
-from my_shell import Shell
+from kai_shell import Shell
 
 HELLO = '''def cmd_hello(args: list[str]) -> str:
     """hello [名前] : あいさつする"""
@@ -43,7 +43,7 @@ def test_now(shell, capsys):
 
 
 def test_real_now_plugin_can_be_loaded():
-    path = Path(my_shell.__file__).with_name("plugins")
+    path = Path(kai_shell.__file__).with_name("plugins")
     assert PluginFolder(str(path)).load("now")([])  # 読むだけで、書き換えない
 
 
@@ -69,11 +69,11 @@ def test_improve_adds_command_without_restart(home, plugins_path, capfd):
 
 
 def test_only_plugins_folder_is_changed(home, plugins_path):
-    others = plugins_path.parent / "my_shell.py"
+    others = plugins_path.parent / "kai_shell.py"
     others.write_text("x = 1\n")
     now = (plugins_path / "now.py").read_bytes()
     make(HELLO).run_line("improve x")
-    assert files(plugins_path.parent) == ["my_shell.py", "plugins"]
+    assert files(plugins_path.parent) == ["kai_shell.py", "plugins"]
     assert files(plugins_path) == ["hello.py", "now.py"]
     assert others.read_text() == "x = 1\n" and (plugins_path / "now.py").read_bytes() == now
     assert list(home.iterdir()) == []
@@ -133,7 +133,7 @@ def test_improve_needs_confirmation(home, plugins_path, answer, capsys):
 def test_existing_name_is_refused(home, plugins_path, monkeypatch, name):
     before = files(plugins_path)
     which = lambda n, *a: "/bin/pytool" if n == "pytool" else None  # noqa: E731
-    monkeypatch.setattr(my_shell.shutil, "which", which)
+    monkeypatch.setattr(kai_shell.shutil, "which", which)
     shell = make(named(name))
     shell.run_line("alias myalias=ls")
     assert shell.run_line("improve x") == 1
@@ -173,7 +173,7 @@ def test_check_returns_name():
         named(""),
         named("a", "import requests"),
         named("a", "from numpy.linalg import norm"),
-        named("a", "from . import my_shell"),
+        named("a", "from . import kai_shell"),
         named("a", "return ("),
     ],
 )

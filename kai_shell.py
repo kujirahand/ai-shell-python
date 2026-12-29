@@ -1,4 +1,4 @@
-"""kai shell(Kujira AI Shell)。入力を読み、解釈し、実行する流れを繰り返す。"""
+"""kai shell - 入力を読み解釈し実行する流れを繰り返す。"""
 
 from __future__ import annotations
 
