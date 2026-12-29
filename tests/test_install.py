@@ -55,8 +55,11 @@ def test_path_advice(home, folder, monkeypatch):
     assert str(folder) in install_shell.path_advice(target)
     monkeypatch.setenv("PATH", str(folder))
     assert install_shell.path_advice(target) is None
-    other = home / target.name
+    # Windowsでは作業フォルダが先に検索されるので、別のフォルダに置く
+    other = home / "other" / target.name
+    other.parent.mkdir()
     other.write_bytes(target.read_bytes())
     other.chmod(0o755)
-    monkeypatch.setenv("PATH", os.pathsep.join([str(home), str(folder)]))
-    assert str(other) in install_shell.path_advice(target)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(other.parent), str(folder)]))
+    # Windowsでは、拡張子が大文字で返ることがある
+    assert str(other).lower() in install_shell.path_advice(target).lower()

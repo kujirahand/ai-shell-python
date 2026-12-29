@@ -1,5 +1,7 @@
 # kai shell — Kujira AI Shell
 
+※書籍に掲載しているバージョンは、[こちら](https://github.com/kujirahand/ai-shell-python/releases/tag/0.0.1)にあります。現在のバージョンとは使い方が異なりますので注意してください。
+
 ![AIに memo.txt の作成と削除を頼み、提案されたコマンドを確認して実行する画面](docs/images/ai-shell-demo.png)
 
 日本語でやりたいことを入力すると、AIが実行するコマンドを提案する、Python製のシェルです。普段のファイル操作や外部コマンドの実行にも使えます。
