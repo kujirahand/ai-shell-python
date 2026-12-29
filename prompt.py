@@ -21,7 +21,7 @@ MARK = "$ "  # プロンプトの終わり
 
 def build(folder: str, branch: str | None, status: int, paint) -> str:
     """paint は、文字列と色を受け取り、色を付けて返す関数。"""
-    text = f"myshell:{paint(folder, CYAN)}"
+    text = f"kai:{paint(folder, CYAN)}"
     if branch:
         text += " " + paint(f"({branch})", MAGENTA)
     if status:

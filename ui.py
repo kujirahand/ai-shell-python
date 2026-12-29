@@ -282,7 +282,7 @@ def show_explanation(text: str) -> None:
 
 
 def show_error(message: str) -> None:
-    label = "myshell:"
+    label = "kai:"
     if prompt.use_color(sys.stderr):
         label = prompt.colored(label, prompt.BOLD_RED)
     print(f"{label} {message}", file=sys.stderr, flush=True)

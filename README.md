@@ -1,4 +1,6 @@
-# ai-shell-python
+# kai shell — Kujira AI Shell
+
+> 書籍に掲載しているバージョンは、[こちら](https://github.com/kujirahand/ai-shell-python/tree/0.0.1)にあります。現在のバージョンとは名前も使い方も異なりますので注意してください。
 
 ![AIに memo.txt の作成と削除を頼み、提案されたコマンドを確認して実行する画面](docs/images/ai-shell-demo.png)
 
@@ -6,15 +8,25 @@
 
 ## 使い方
 
-[uv](https://docs.astral.sh/uv/)をインストールし、このリポジトリのフォルダで起動します。
+[uv](https://docs.astral.sh/uv/)を用意し、このリポジトリのフォルダで次のコマンドを実行すると、`kai` コマンドがインストールされます。
 
 ```sh
-uv run my_shell.py
+uv run ./install_shell.py
 ```
 
-起動したら `help` でコマンドを確認できます。`ai`、`why`、`improve` をクラウドのAIで使うには、起動前に `OPENAI_API_KEY` または利用するプロバイダーのAPIキーを環境変数に設定してください。プロバイダーとモデルは `~/.myshell-ai.ini` で指定できます。
+以後は、どのフォルダからでも `kai` と入力すれば起動します。
 
-- [起動・入力補助・設定](docs/getting-started.md)
+```sh
+kai
+```
+
+`kai` は `~/.local/bin` に作られます。`PATH` に含まれていない場合は、インストール時に案内が表示されます。`kai` はこのフォルダのプログラムを呼び出すので、フォルダは削除せずに残してください。移動したときは、もう一度インストールします。
+
+インストールせずに試すには、このフォルダで `uv run my_shell.py` を実行します。
+
+起動したら `help` でコマンドを確認できます。`ai`、`why`、`improve` をクラウドのAIで使うには、起動前に `OPENAI_API_KEY` または利用するプロバイダーのAPIキーを環境変数に設定してください。プロバイダーとモデル、起動時に実行するコマンドは、設定ファイル `~/.config/kai/config.toml` で指定できます。
+
+- [インストール・起動・設定](docs/getting-started.md)
 - [コマンド一覧・ファイル操作・パイプ](docs/commands.md)
 - [AIでコマンドを提案・調査・追加する](docs/ai.md)
 

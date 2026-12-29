@@ -135,7 +135,7 @@ def test_question_prompt_has_no_color_on_libedit(screen, monkeypatch):
 def test_error_is_red_but_recorded_plain(screen):
     shell = make()
     shell.run_line("ls missing")
-    assert "\x1b[1;31mmyshell:\x1b[0m ls: missing" in screen.readouterr().err
+    assert "\x1b[1;31mkai:\x1b[0m ls: missing" in screen.readouterr().err
     assert "\x1b" not in shell.last_failure.stderr
 
 

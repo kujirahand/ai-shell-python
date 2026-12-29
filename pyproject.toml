@@ -1,13 +1,14 @@
 [project]
 name = "ai-shell-python"
 version = "0.1.0"
-description = "AIの利用を前提にした自分専用のシェル"
+description = "kai shell - Kujira AI Shell。AIの利用を前提にしたシェル"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = [
     "llm-ai-api>=0.6.5,<0.7",
     "rich>=15,<16",
+    "tomli>=2; python_version < '3.11'",
 ]
 
 [dependency-groups]

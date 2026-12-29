@@ -114,16 +114,33 @@ def test_bad_alias(shell, line):
 # ---- 設定ファイル ----
 
 
-def test_config_runs_lines_and_continues_after_errors(shell, home, capsys):
-    (home / "rc").write_text(
-        '# 設定\n\nalias ll="ls"\nno-such-command-xyz\npwd "x\nalias p="pwd"\n', "utf-8"
+def test_config_runs_commands_and_continues_after_errors(shell, home, capsys):
+    (home / "c.toml").write_text(
+        """\
+# 設定
+startup = [
+    'alias ll="ls"',
+    'no-such-command-xyz',
+    'pwd "x',  # 引用符が閉じていない
+    'alias p="pwd"',
+]
+""",
+        "utf-8",
     )
-    shell.run_config(str(home / "rc"))
+    shell.run_config(str(home / "c.toml"))
     assert set(shell.aliases) == {"ll", "p"}
     err = capsys.readouterr().err
-    assert "4行目" in err and "5行目" in err
+    assert "失敗しました: no-such-command-xyz" in err and '失敗しました: pwd "x' in err
     assert shell.running and shell.last_status == 0
     assert shell.history.lines == []
+
+
+@pytest.mark.parametrize("text", ["startup = [", "startup = 'ls'", "startup = [1]"])
+def test_bad_config_is_reported(shell, home, capsys, text):
+    (home / "c.toml").write_text(text)
+    shell.run_config(str(home / "c.toml"))
+    assert "設定ファイルの" in capsys.readouterr().err
+    assert shell.running
 
 
 def test_missing_or_unreadable_config(shell, home, capsys):
@@ -134,14 +151,67 @@ def test_missing_or_unreadable_config(shell, home, capsys):
     assert shell.running
 
 
+def write_config(home, text):
+    path = home / ".config" / "kai" / "config.toml"
+    path.parent.mkdir(parents=True)
+    path.write_text(text, encoding="utf-8")
+
+
 def test_main_uses_files_in_home(home, monkeypatch, capsys):
-    (home / ".myshellrc").write_text('alias here="pwd"\n')
+    write_config(home, """startup = ['alias here="pwd"']""")
     if not hasattr(sys.stdout, "reconfigure"):
         pytest.skip("標準出力を設定できない環境")
     feed(monkeypatch, "here", "exit 0")
     assert my_shell.main() == 0
     assert os.getcwd() in capsys.readouterr().out
-    assert (home / ".myshell_history").read_text() == "here\nexit 0\n"
+    assert (home / ".config" / "kai" / "history.txt").read_text() == "here\nexit 0\n"
+
+
+def test_main_takes_over_old_history_once(home, monkeypatch):
+    old = home / ".myshell_history"
+    old.write_text("ls\n")
+    new = home / ".config" / "kai" / "history.txt"
+    if not hasattr(sys.stdout, "reconfigure"):
+        pytest.skip("標準出力を設定できない環境")
+    for _ in range(2):  # 2回目は、もう引き継がない
+        feed(monkeypatch, "exit 0")
+        assert my_shell.main() == 0
+    assert new.read_text() == "ls\nexit 0\nexit 0\n"
+    assert old.read_text() == "ls\n"
+    if os.name != "nt":
+        assert new.stat().st_mode & 0o777 == 0o600
+
+
+def test_simultaneous_takeover_keeps_added_line(home, monkeypatch):
+    (home / "old").write_text("ls\n")
+    paths = str(home / "new"), str(home / "old")
+    first, second = History(*paths), History(*paths)
+    read = History._read
+
+    def read_while_other_shell_starts(path):
+        lines = read(path)
+        monkeypatch.setattr(History, "_read", staticmethod(read))
+        second.load()  # 読んでから書くまでの間に、別のシェルが引き継ぎと追記を済ませる
+        second.save("pwd")
+        return lines
+
+    monkeypatch.setattr(History, "_read", staticmethod(read_while_other_shell_starts))
+    first.load()
+    assert (home / "new").read_text() == "ls\npwd\n"
+    assert first.lines == ["ls", "pwd"]
+
+
+@pytest.mark.parametrize("has_new", [False, True])
+def test_main_tells_old_config_is_not_used(home, monkeypatch, capsys, has_new):
+    (home / ".myshellrc").write_text('alias old="pwd"\n')
+    if has_new:
+        write_config(home, "")
+    if not hasattr(sys.stdout, "reconfigure"):
+        pytest.skip("標準出力を設定できない環境")
+    feed(monkeypatch, "exit 0")
+    assert my_shell.main() == 0
+    captured = capsys.readouterr()
+    assert ("~/.myshellrc は使われません" in captured.out + captured.err) is not has_new
 
 
 # ---- プロンプト ----
@@ -155,7 +225,7 @@ def test_prompt_shows_branch(shell, home):
     assert "(" not in shell.prompt()
     shell.run_line("cd repo")
     shell.run_line("cd src")
-    assert shell.prompt() == f"myshell:~{os.sep}repo{os.sep}src (feature/x)$ "
+    assert shell.prompt() == f"kai:~{os.sep}repo{os.sep}src (feature/x)$ "
     head.write_text("0123456789abcdef\n")
     assert prompt.git_branch(os.getcwd()) == "0123456"
 
@@ -192,8 +262,8 @@ def test_status_stands_out():
     "has_readline, is_libedit, last_line",
     [
         (True, True, "$ "),
-        (True, False, "myshell:\001\033[36m\002~\001\033[0m\002$ "),
-        (False, False, "myshell:\033[36m~\033[0m$ "),
+        (True, False, "kai:\001\033[36m\002~\001\033[0m\002$ "),
+        (False, False, "kai:\033[36m~\033[0m$ "),
     ],
 )
 def test_colored_prompt_for_each_environment(
@@ -206,7 +276,7 @@ def test_colored_prompt_for_each_environment(
     shell.loop()
     assert prompts == [last_line]
     out = capsys.readouterr().out
-    assert out == ("myshell:\033[36m~\033[0m\n\n" if is_libedit else "\n")
+    assert out == ("kai:\033[36m~\033[0m\n\n" if is_libedit else "\n")
 
 
 def test_works_without_readline(home, monkeypatch, capsys):
