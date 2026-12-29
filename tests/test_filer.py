@@ -300,6 +300,32 @@ def test_rm_broken_link(work):
     assert not os.path.lexists(work / "broken")
 
 
+def test_rm_force_does_not_confirm(work):
+    run("rm", "-f", "a.txt", "missing")
+    assert not (work / "a.txt").exists()
+    assert run("rm", "-f", "missing") == ""
+    with pytest.raises(filer.FilerError, match="-rf"):
+        run("rm", "-f", "b.txt", "zdir")
+    assert (work / "b.txt").exists() and (work / "zdir").exists()
+    run("rm", "-rf", "zdir", "b.txt")
+    assert not (work / "zdir").exists() and not (work / "b.txt").exists()
+
+
+def test_rm_recursive_alone_still_confirms(work):
+    confirm = Answer("n")
+    with pytest.raises(filer.FilerError, match="中止"):
+        run("rm", "-r", "zdir", confirm=confirm)
+    assert (work / "zdir").exists() and len(confirm.messages) == 1
+
+
+def test_rm_force_still_refuses_current_folder(work, monkeypatch):
+    monkeypatch.chdir(work / "zdir" / "sub")
+    for path in (".", "..", str(work / "zdir")):
+        with pytest.raises(filer.FilerError):
+            run("rm", "-rf", path)
+    assert (work / "zdir" / "inner.txt").exists()
+
+
 def test_rm_refuses_current_folder_and_parents(work, monkeypatch):
     monkeypatch.chdir(work / "zdir" / "sub")
     for path in (".", "..", str(work / "zdir"), str(work / "zdir" / "sub")):
@@ -324,7 +350,8 @@ def test_rm_refuses_current_folder_and_parents(work, monkeypatch):
         ["cp", "a.txt"],
         ["rm"],
         ["rm", ""],
-        ["rm", "-rf", "zdir"],
+        ["rm", "-x", "zdir"],
+        ["rm", "-f"],
         ["view", "a.txt", "b.txt"],
         ["mkdir"],
     ],
@@ -344,7 +371,7 @@ def test_shell_runs_file_commands(work, capsys):
     assert "a.txt" in capsys.readouterr().out
     assert shell.run_line("rm a.txt") == 1
     assert len(confirm.messages) == 1 and (work / "a.txt").exists()
-    assert shell.run_line("rm -rf zdir") == 2
+    assert shell.run_line("rm -x zdir") == 2
     assert "使い方: rm" in capsys.readouterr().err
     assert shell.run_line("ls missing") == 1
     assert "missing" in shell.last_failure.stderr
