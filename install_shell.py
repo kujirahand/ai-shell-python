@@ -81,7 +81,7 @@ def main() -> int:
     if advice := path_advice(target):
         print(advice)
     else:
-        print(f"「{COMMAND}」と入力すると、kai shell(Kujira AI Shell)が起動します。")
+        print(f"「{COMMAND}」と入力すると、kai shellが起動します。")
     return 0
 
 
