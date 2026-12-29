@@ -36,7 +36,7 @@ EXIT_INTERRUPTED = 130
 # 記録するエラー出力の上限。大量に出力するコマンドでメモリを使い切らないため
 MAX_STDERR_CHARS = 64 * 1024
 
-FEATURES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "features.py")
+PLUGINS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plugins")
 
 
 @dataclass(frozen=True)
@@ -95,15 +95,11 @@ class Shell:
         self.standalone = {"cd", "exit", "quit", "ai", "why", "improve", "undo"}
         # 後ろに文章を書くコマンド。記号を解釈せず、入力をそのまま渡す
         self.takes_text = {"ai", "improve"}
-        # AIに関わるコマンド。自身の失敗はwhyで調べる対象にせず、aiの提案でも使わない
+        # AIに関わるコマンド。自身の失敗はwhyで調べる対象にしない。
+        # aiの提案では、improveだけを使える
         self.ai_commands = {"ai", "why", "improve", "undo"}
 
-        self.feature_file = improver.FeatureFile(FEATURES_PATH)
-        self.features: dict[str, improver.Feature] = {}
-        try:
-            self.features = self.feature_file.load()
-        except improver.ImproveError as e:
-            self.error(str(e))
+        self.plugins = improver.PluginFolder(PLUGINS_PATH)
 
     # ---- 入力のループ ----
 
@@ -138,7 +134,7 @@ class Shell:
 
     def command_names(self) -> list[str]:
         """シェル自身が持つコマンドの名前。"""
-        return [*self.builtins, *filer.COMMANDS, *self.features, *self.aliases]
+        return [*self.builtins, *filer.COMMANDS, *self.plugins.names(), *self.aliases]
 
     def _setup_input(self) -> None:
         try:
@@ -235,7 +231,7 @@ class Shell:
     def _is_internal(self, name: str) -> bool:
         return any(
             name in commands
-            for commands in (self.builtins, filer.COMMANDS, self.features)
+            for commands in (self.builtins, filer.COMMANDS, self.plugins.names())
         )
 
     def _parse(self, line: str) -> list[parser.Pipeline]:
@@ -420,7 +416,10 @@ class Shell:
     def _run_feature(self, args: list[str]) -> tuple[int, str]:
         name = args[0]
         try:
-            result = self.features[name](args[1:])
+            result = self.plugins.load(name)(args[1:])
+        except improver.ImproveError as e:
+            self.error(f"{name}: {e}")
+            return EXIT_ERROR, ""
         except (Exception, SystemExit) as e:  # sys.exitでシェルごと終わらせない
             self.error(f"{name}: {type(e).__name__}: {e}")
             return EXIT_ERROR, ""
@@ -503,16 +502,19 @@ class Shell:
         if command is None:
             return EXIT_ERROR
         ui.show_proposal(command)
-        if command.split()[0] in self.ai_commands:
-            self.error("ai: AIに関わるコマンドは実行できません")
-            return EXIT_ERROR
-        try:
-            pipelines = self._parse(command)
-        except parser.ParseError as e:
-            self.error(f"ai: 提案されたコマンドは、このシェルでは使えません: {e}")
-            return EXIT_ERROR
-        for warning in ai_helper.find_warnings(pipelines):
-            ui.show_warning(warning)
+        name = command.split()[0]
+        # improveは、コードを表示して確認してから追加するので、提案を実行できる
+        if name != "improve" or name in self.aliases:
+            if name in self.ai_commands:
+                self.error("ai: AIに関わるコマンドは実行できません")
+                return EXIT_ERROR
+            try:
+                pipelines = self._parse(command)
+            except parser.ParseError as e:
+                self.error(f"ai: 提案されたコマンドは、このシェルでは使えません: {e}")
+                return EXIT_ERROR
+            for warning in ai_helper.find_warnings(pipelines):
+                ui.show_warning(warning)
         if not filer.confirmed(self.confirm, "このコマンドを実行します。"):
             self.error("実行を中止しました")
             return EXIT_ERROR
@@ -558,7 +560,7 @@ class Shell:
             message = f"コマンド {name} を追加します。"
             if not filer.confirmed(self.confirm, message):
                 raise improver.ImproveError("追加を中止しました")
-            self.features = self.feature_file.add(code)
+            self.plugins.add(code)
         except (improver.ImproveError, OSError) as e:
             self.error(f"improve: {e}")
             return EXIT_ERROR
@@ -569,14 +571,14 @@ class Shell:
         if args:
             return self._usage("undo")
         try:
-            added = self.feature_file.last_added()
+            added = self.plugins.last_added()
             if added is None:
                 raise improver.ImproveError("取り消せるコマンドはありません")
             ui.show_code(added.code)
             message = f"コマンド {added.name} を取り消します。"
             if not filer.confirmed(self.confirm, message):
                 raise improver.ImproveError("取り消しを中止しました")
-            self.features = self.feature_file.remove_last()
+            self.plugins.remove(added.name)
         except (improver.ImproveError, OSError) as e:
             self.error(f"undo: {e}")
             return EXIT_ERROR
@@ -618,11 +620,10 @@ class Shell:
                 [(c.usage, c.description) for c in filer.COMMANDS.values()],
             ),
         ]
-        if self.features:
-            rows = []
-            for name, function in self.features.items():
-                lines = (function.__doc__ or "").strip().splitlines()
-                rows.append((name, lines[0] if lines else "(説明なし)"))
+        # 同じ名前なら、組み込みコマンドとファイル操作が優先される
+        hidden = {*self.builtins, *filer.COMMANDS}
+        if names := [n for n in self.plugins.names() if n not in hidden]:
+            rows = [(name, self.plugins.describe(name)) for name in names]
             sections.append(ui.Section("追加したコマンド", rows))
         sections.append(
             ui.Section(
