@@ -173,6 +173,23 @@ def show_table(
     console.print(table)
 
 
+def show_removed(items: list[tuple[str, str]]) -> None:
+    """削除したものを、枠で囲んで表示する。itemsは種類とパスの組。"""
+    if not items:
+        return
+    from rich.text import Text
+
+    body = Text()
+    for i, (kind, path) in enumerate(items):
+        if i:
+            body.append("\n")
+        body.append("✔ ", style="bold green")
+        body.append(kind, style="dim")
+        body.append("  ")
+        body.append(path, style="bold")
+    _print_panel(body, f"削除しました ({len(items)}件)", "green")
+
+
 def show_source(code: str, path: str, note: str = "") -> None:
     """ファイルの内容を、行番号と構文の色分けを付けて表示する。"""
     from rich.syntax import Syntax

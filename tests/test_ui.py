@@ -168,6 +168,27 @@ def test_ls_on_screen(screen, files):
     assert "5.2 KB" in out and "5,300" not in out
 
 
+def test_rm_result_on_screen(screen, files, monkeypatch):
+    make().run_line("rm -rf docs big.txt")
+    out = screen.readouterr().out
+    text = plain(out)
+    assert "\x1b[" in out and "削除しました(2件)" in text
+    assert "✔フォルダdocs" in text and "✔ファイルbig.txt" in text
+    make().run_line("rm -f missing")
+    assert screen.readouterr().out == ""
+    monkeypatch.setenv("NO_COLOR", "1")
+    make().run_line("rm -f code.py")
+    assert screen.readouterr().out == "削除しました: code.py\n"
+
+
+def test_rm_result_keeps_long_and_markup_names(screen, home):
+    name = "[red]" + "n" * 100
+    (home / name).write_text("")
+    make().run_line(f"rm -f -- '{name}'")
+    out = screen.readouterr().out
+    assert "…" not in out and name in plain(out)
+
+
 def test_ls_table(screen, files, monkeypatch):
     monkeypatch.setenv("COLUMNS", "120")
     (files / "[red]y.txt").write_text("")
