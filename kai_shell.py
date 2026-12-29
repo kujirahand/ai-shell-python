@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import IO
@@ -37,7 +37,9 @@ EXIT_INTERRUPTED = 130
 # 記録するエラー出力の上限。大量に出力するコマンドでメモリを使い切らないため
 MAX_STDERR_CHARS = 64 * 1024
 
-PLUGINS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plugins")
+SHELL_FOLDER = os.path.dirname(os.path.abspath(__file__))
+PLUGINS_PATH = os.path.join(SHELL_FOLDER, "plugins")
+TASK_PATH = os.path.join(SHELL_FOLDER, "task.toml")
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,7 @@ class Shell:
     model はAIのモデルで、Noneなら最初に使うときに作る。
     ai_config_path はAIの設定を書いた設定ファイルで、Noneなら既定のモデルを使う。
     old_history_path は以前の履歴のファイルで、history_pathがまだなければ引き継ぐ。
+    task_paths はタスクを書いたファイルで、設定ファイル、task.tomlの順に指定する。
     """
 
     def __init__(
@@ -66,10 +69,13 @@ class Shell:
         model: ai_helper.Model | None = None,
         ai_config_path: str | None = None,
         old_history_path: str | None = None,
+        task_paths: Sequence[str] = (),
     ) -> None:
         self.confirm = confirm
         self.model = model
         self.ai_config_path = ai_config_path
+        self.task_paths = task_paths
+        self._running_tasks: list[str] = []  # タスクの中でタスクを呼ぶと増える
         self.running = True
         self.last_status = 0
         self.last_failure: Failure | None = None
@@ -85,6 +91,7 @@ class Shell:
             "pwd": (self._pwd, "pwd", "作業フォルダを表示する"),
             "history": (self._history, "history", "入力の履歴を表示する"),
             "alias": (self._alias, 'alias [名前="コマンド"]', "コマンドに別名を付ける"),
+            "task": (self._task, "task [名前]", "タスクを実行する(task listで一覧)"),
             "help": (self._help, "help", "コマンドの一覧を表示する"),
             "ai": (self._ai, "ai やりたいこと", "AIがコマンドを1つ提案する"),
             "why": (self._why, "why", "最後に失敗したコマンドの原因をAIが説明する"),
@@ -95,7 +102,7 @@ class Shell:
         }
 
         # 「|」や「>」とは組み合わせられないコマンド
-        self.standalone = {"cd", "exit", "quit", "ai", "why", "improve", "undo"}
+        self.standalone = {"cd", "task", "exit", "quit", "ai", "why", "improve", "undo"}
         # 後ろに文章を書くコマンド。記号を解釈せず、入力をそのまま渡す
         self.takes_text = {"ai", "improve"}
         # AIに関わるコマンド。自身の失敗はwhyで調べる対象にしない。
@@ -493,6 +500,50 @@ class Shell:
                 status = EXIT_ERROR
         return status
 
+    def _task(self, args: list[str]) -> int:
+        if len(args) > 1:
+            return self._usage("task")
+        try:
+            # 書き換えがすぐに反映されるように、毎回読む
+            tasks = config.load_tasks(*self.task_paths)
+        except config.ConfigError as e:
+            self.error(f"task: {e}")
+            return EXIT_ERROR
+        name = args[0] if args else config.TASK_LIST
+        if name == config.TASK_LIST:
+            if tasks:
+                rows = [(n, " && ".join(tasks[n])) for n in sorted(tasks)]
+                ui.show_help([ui.Section("タスク", rows)])
+            else:
+                print("タスクはありません。")
+            return 0
+        if name not in tasks:
+            self.error(f"task: {name}: タスクがありません(task list で一覧を表示)")
+            return EXIT_ERROR
+        if name in self._running_tasks:
+            self.error(f"task: {name}: タスクの呼び出しが循環しています")
+            return EXIT_ERROR
+        self._running_tasks.append(name)
+        try:
+            for line in tasks[name]:
+                print(f"$ {line}", flush=True)
+                status = self.run_line(line)
+                if status != 0 or not self.running:
+                    break
+        finally:
+            self._running_tasks.pop()
+        return status
+
+    def _show_task_contents(self, pipelines: list[parser.Pipeline]) -> None:
+        """AIが提案したタスクの中身を、実行を確認する前に知らせる。"""
+        for pipeline in pipelines:
+            command = [parser.expand_word(word)[0] for word in pipeline.commands[0]]
+            if command[0] != "task" or len(command) != 2:
+                continue
+            with contextlib.suppress(config.ConfigError):  # 誤りは実行時に表示する
+                if lines := config.load_tasks(*self.task_paths).get(command[1]):
+                    ui.show_warning(f"タスク {command[1]} の内容: {' && '.join(lines)}")
+
     def _ai(self, args: list[str]) -> int:
         if not args:
             return self._usage("ai")
@@ -513,6 +564,7 @@ class Shell:
                 return EXIT_ERROR
             for warning in ai_helper.find_warnings(pipelines):
                 ui.show_warning(warning)
+            self._show_task_contents(pipelines)
         if not filer.confirmed(self.confirm, "このコマンドを実行します。"):
             self.error("実行を中止しました")
             return EXIT_ERROR
@@ -710,6 +762,7 @@ def main() -> int:
         history_path=config.history_path(),
         ai_config_path=path,
         old_history_path=os.path.join(os.path.expanduser("~"), ".myshell_history"),
+        task_paths=(path, TASK_PATH),
     )
     for old in config.unused_old_files(path):
         ui.show_warning(f"{old} は使われません。{config.DISPLAY_PATH} に書き直してください")

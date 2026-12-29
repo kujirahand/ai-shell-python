@@ -13,6 +13,7 @@ else:
     import tomli as tomllib
 
 DISPLAY_PATH = "~/.config/kai/config.toml"
+TASK_LIST = "list"  # 「task list」で一覧を表示するので、タスクの名前には使えない
 OLD_NAMES = (".myshellrc", ".myshell-ai.ini")
 
 
@@ -51,6 +52,44 @@ def startup_commands(settings: dict) -> list[str]:
     if not isinstance(commands, list) or not all(isinstance(c, str) for c in commands):
         raise ConfigError("設定ファイルの startup には、文字列の配列を指定してください")
     return commands
+
+
+def tasks(settings: dict, path: str) -> dict[str, list[str]]:
+    """[task]に書かれたタスクの、名前と実行するコマンドを返す。"""
+    items = settings.get("task", {})
+    if not isinstance(items, dict):
+        raise ConfigError(f"[task] に「名前 = コマンド」の形で指定してください: {path}")
+    result = {}
+    for name, value in items.items():
+        if name == TASK_LIST:
+            raise ConfigError(f"「{name}」は、タスクの名前には使えません: {path}")
+        commands = [value] if isinstance(value, str) else value
+        if (
+            not isinstance(commands, list)
+            or not commands
+            or not all(isinstance(c, str) and c.strip() for c in commands)
+        ):
+            raise ConfigError(
+                f"タスク「{name}」には、コマンドの文字列か、その配列を指定してください: {path}"
+            )
+        result[name] = commands
+    return result
+
+
+def load_tasks(
+    config_path: str | None = None, task_path: str | None = None
+) -> dict[str, list[str]]:
+    """設定ファイルとtask.tomlのタスクを合わせて返す。同じ名前なら設定ファイルを優先する。"""
+    result: dict[str, list[str]] = {}
+    if task_path is not None:
+        settings = load(task_path)
+        # タスク専用のファイルなので、[task]の見出しは省略できる
+        if isinstance(settings.get("task"), dict):
+            settings |= settings.pop("task")
+        result = tasks({"task": settings}, task_path)
+    if config_path is not None:
+        result |= tasks(load(config_path), config_path)
+    return result
 
 
 def ai_model(settings: dict) -> tuple[str, str] | None:

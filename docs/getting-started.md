@@ -57,10 +57,15 @@ startup = [
 [ai]
 provider = "anthropic"
 model = "YOUR_MODEL_ID"
+
+# 「task 名前」で実行するコマンド
+[task]
+hello = "echo hello"
 ```
 
-- どの項目も省略できます。`startup` は、`[ai]` より前に書いてください。
+- どの項目も省略できます。`startup` は、`[ai]` や `[task]` より前に書いてください。
 - `startup` のコマンドは、`'` で囲むと中の `"` をそのまま書けます。失敗したコマンドがあっても、残りを続けて実行します。
+- `[task]` の書き方は [タスク](commands.md#タスク) を参照してください。
 - `[ai]` の値、APIキーの環境変数、Claude CodeやCodexなどをサブスクの範囲で使う設定は [AI機能の使い方](ai.md) を参照してください。
 
 以前の `~/.myshellrc` と `~/.myshell-ai.ini` は使われません。残っている場合は、内容を `config.toml` に書き直してください。履歴の `~/.myshell_history` は、最初の起動時に `history.txt` へ内容がコピーされます。元のファイルは残るので、不要なら削除してください。
