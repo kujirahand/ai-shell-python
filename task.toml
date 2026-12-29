@@ -1,0 +1,4 @@
+# デバッグで役立つコマンド
+test = "uv run pytest"
+config = "vi ~/.config/kai/config.toml"
+
