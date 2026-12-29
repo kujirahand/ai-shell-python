@@ -43,7 +43,7 @@ def test_now(shell, capsys):
 
 
 def test_real_now_plugin_can_be_loaded():
-    path = Path(kai_shell.__file__).with_name("plugins")
+    path = Path(kai_shell.__file__).parents[1] / "plugins"
     assert PluginFolder(str(path)).load("now")([])  # 読むだけで、書き換えない
 
 

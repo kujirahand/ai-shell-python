@@ -37,9 +37,10 @@ EXIT_INTERRUPTED = 130
 # 記録するエラー出力の上限。大量に出力するコマンドでメモリを使い切らないため
 MAX_STDERR_CHARS = 64 * 1024
 
-SHELL_FOLDER = os.path.dirname(os.path.abspath(__file__))
-PLUGINS_PATH = os.path.join(SHELL_FOLDER, "plugins")
-TASK_PATH = os.path.join(SHELL_FOLDER, "task.toml")
+# 利用者が変更するファイルは、プログラムのあるsrcフォルダの外に置く
+ROOT_FOLDER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PLUGINS_PATH = os.path.join(ROOT_FOLDER, "plugins")
+TASK_PATH = os.path.join(ROOT_FOLDER, "task.toml")
 
 
 @dataclass(frozen=True)
