@@ -68,6 +68,98 @@ def test_ls_shows_broken_link(work):
     assert "broken -> " in run("ls")
 
 
+def names(*args):
+    return run("ls", "-1", *args).splitlines()
+
+
+def test_ls_hidden_files(work):
+    (work / ".hidden").write_text("")
+    folder = "zdir" + os.sep
+    assert names() == [folder, "a.txt", "b.txt"]
+    assert names("-A") == [folder, ".hidden", "a.txt", "b.txt"]
+    every = ["." + os.sep, ".." + os.sep, folder, ".hidden", "a.txt", "b.txt"]
+    assert names("-a") == names("-aA") == names("-Aa") == every
+    assert names(".hidden") == [".hidden"]  # 名前で指定したものは隠さない
+
+
+def test_ls_sort(work):
+    for i, name in enumerate(["b.txt", "zdir", "a.txt"]):
+        os.utime(work / name, (0, 1_700_000_000 + i))
+    folder = "zdir" + os.sep
+    assert names("-t") == ["a.txt", folder, "b.txt"]
+    assert names("-tr") == ["b.txt", folder, "a.txt"]
+    assert names("-r") == ["b.txt", "a.txt", folder]
+    (work / "b.txt").write_text("x" * 100_000)
+    assert names("-S")[0] == names("-tS")[0] == "b.txt"
+    assert names("-St")[0] == "b.txt"  # 書き換えたので、最も新しい
+    os.utime(work / "b.txt", (0, 0))
+    assert names("-St")[0] == "a.txt"
+
+
+def test_ls_long_and_readable_size(work):
+    (work / "b.txt").write_text("x" * 5300)
+    [line] = run("ls", "-l", "b.txt").splitlines()
+    assert line.startswith("-rw") and "5,300" in line and line.endswith("b.txt")
+    assert len(line.split()) == 8
+    assert "5.2 KB" in run("ls", "b.txt", "-lh")
+
+
+def test_ll_is_ls_long(work):
+    (work / ".hidden").write_text("")
+    assert run("ll") == run("ls", "-l") != run("ls")
+    assert run("ll", "-A", "zdir", ".hidden") == run("ls", "-lA", "zdir", ".hidden")
+    assert ".hidden" not in run("ll") and ".hidden" in run("ll", "-A")
+    with pytest.raises(filer.UsageError):
+        run("ll", "-x")
+
+
+def test_alias_can_replace_ll(work, capsys):
+    shell = Shell()
+    assert shell.run_line('alias ll="ls -1A"') == 0
+    capsys.readouterr()
+    assert shell.run_line("ll") == 0
+    assert capsys.readouterr().out == run("ls", "-1A") + "\n"
+
+
+def test_ls_folder_itself_and_double_dash(work):
+    assert names("-d") == ["." + os.sep]
+    assert names("-d", "zdir") == ["zdir" + os.sep]
+    (work / "-l").write_text("")
+    assert names("--", "-l") == ["-l"]
+
+
+def test_ls_recursive(work):
+    (work / "zdir" / ".git").mkdir()
+    link(work / "zdir" / "loop", work / "zdir")
+    text = run("ls", "-1R", "zdir")
+    sub = os.path.join("zdir", "sub")
+    deep = os.path.join(sub, "deep")
+    assert [s.splitlines()[0] for s in text.split("\n\n")] == [
+        "zdir:",
+        f"{sub}:",
+        f"{deep}:",
+    ]
+    assert os.path.join("zdir", ".git") + ":" in run("ls", "-aR", "zdir")
+    assert run("ls", "-1R", "a.txt", deep) == f"a.txt\n\n{deep}:"
+    with pytest.raises(OSError):
+        run("ls", "-R", "missing")
+
+
+def test_ls_recursive_continues_after_unreadable_folder(work, monkeypatch):
+    scandir = os.scandir
+
+    def fake(path):
+        if os.path.basename(path) == "sub":
+            raise PermissionError(13, "Permission denied", path)
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", fake)
+    (work / "zdir" / "z").mkdir()
+    text = run("ls", "-R", "zdir")
+    assert "[読めません: Permission denied]" in text
+    assert os.path.join("zdir", "z") + ":" in text
+
+
 def test_tree_depth(work):
     one = run("tree", "-L", "1")
     assert "zdir" in one and "inner.txt" not in one
@@ -222,7 +314,9 @@ def test_rm_refuses_current_folder_and_parents(work, monkeypatch):
 @pytest.mark.parametrize(
     "args",
     [
-        ["ls", "-la"],
+        ["ls", "-lx"],
+        ["ls", "--all"],
+        ["ls", ""],
         ["tree", "-L", "0"],
         ["tree", "-L"],
         ["view"],

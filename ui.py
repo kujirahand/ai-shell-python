@@ -24,6 +24,21 @@ OVERWRITE = "overwrite"
 QUESTION_STYLES = {DELETE: ("削除の確認", "red"), OVERWRITE: ("上書きの確認", "yellow")}
 
 
+# これより多いと表の組み立てに時間がかかるので、richを使わない
+MAX_TABLE_ROWS = 1000
+MIN_NAME_WIDTH = 16
+
+RICH_STYLES = {
+    "": "",
+    prompt.CYAN: "cyan",
+    prompt.YELLOW: "yellow",
+    prompt.GREEN: "green",
+    prompt.RED: "red",
+    prompt.BOLD_BLUE: "bold blue",
+    prompt.DIM: "dim",
+}
+
+
 class Question(str):
     """確認の質問文。文字列として使え、装飾のために内容と種類も持つ。"""
 
@@ -55,6 +70,14 @@ class Styled(str):
 
 
 Segment = tuple[str, str]  # 文字と色(空なら色なし)
+
+
+class Column(NamedTuple):
+    """一覧の表の列。"""
+
+    title: str
+    color: str
+    right: bool = False  # 右にそろえる
 
 
 class Section(NamedTuple):
@@ -94,6 +117,60 @@ def show_lines(lines: list[list[Segment]]) -> None:
     """色を付けた行を表示する。件数が多いことがあるので、richを使わず直接出力する。"""
     for line in lines:
         print("".join(prompt.colored(t, color) if color else t for t, color in line))
+
+
+def align(columns: list[Column], rows: list[list[str]]) -> list[list[str]]:
+    """列ごとに、空白を補って幅をそろえる。"""
+    widths = [max(map(len, cells)) for cells in zip(*rows)]
+    return [
+        [
+            cell.rjust(width) if column.right else cell.ljust(width)
+            for column, cell, width in zip(columns, row, widths)
+        ]
+        for row in rows
+    ]
+
+
+def show_table(
+    columns: list[Column], rows: list[list[str]], names: list[list[Segment]]
+) -> None:
+    """名前を最後の列にした表を表示する。"""
+    if not rows:
+        return
+    from rich import box
+    from rich.table import Table
+    from rich.text import Text
+
+    console = _console()
+    fixed = sum(
+        max(Text(cell).cell_len for cell in (column.title, *cells)) + 2
+        for column, cells in zip(columns, zip(*rows))
+    )
+    # 幅が足りないと、richは値を「…」で省略してしまう
+    if len(rows) > MAX_TABLE_ROWS or fixed + MIN_NAME_WIDTH > console.width:
+        show_lines(
+            [
+                [*((f"{cell}  ", c.color) for c, cell in zip(columns, cells)), *name]
+                for cells, name in zip(align(columns, rows), names)
+            ]
+        )
+        return
+
+    table = Table(
+        box=box.SIMPLE_HEAD, show_edge=False, pad_edge=False, header_style="bold"
+    )
+    for column in columns:
+        table.add_column(
+            column.title,
+            style=RICH_STYLES[column.color],
+            justify="right" if column.right else "left",
+            no_wrap=True,
+        )
+    table.add_column("名前", overflow="fold")
+    for cells, name in zip(rows, names):
+        label = Text.assemble(*((text, RICH_STYLES[color]) for text, color in name))
+        table.add_row(*map(Text, cells), label)
+    console.print(table)
 
 
 def show_source(code: str, path: str, note: str = "") -> None:
