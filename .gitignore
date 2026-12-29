@@ -224,3 +224,7 @@ __marimo__/
 
 # improveコマンドが作る複製
 /backup/
+
+# improveで追加したコマンド(見本のnow以外)
+/plugins/*
+!/plugins/now.py

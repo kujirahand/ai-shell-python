@@ -7,7 +7,7 @@ import improver
 import my_shell
 from completer import complete
 from helpers import Confirm, FakeModel
-from improver import FeatureFile, ImproveError, check, extract_code, find_risks
+from improver import ImproveError, PluginFolder, check, extract_code, find_risks
 from my_shell import Shell
 
 HELLO = '''def cmd_hello(args: list[str]) -> str:
@@ -28,6 +28,10 @@ def backups(path):
     return sorted(folder.iterdir()) if folder.exists() else []
 
 
+def files(path):
+    return sorted(p.name for p in path.iterdir())
+
+
 # ---- 見本 ----
 
 
@@ -38,16 +42,15 @@ def test_now(shell, capsys):
     assert shell.run_line("now > t.txt") == 0
 
 
-def test_real_features_file_can_be_loaded():
-    path = Path(my_shell.__file__).with_name("features.py")
-    assert "now" in FeatureFile(str(path)).load()  # 読むだけで、書き換えない
+def test_real_now_plugin_can_be_loaded():
+    path = Path(my_shell.__file__).with_name("plugins")
+    assert PluginFolder(str(path)).load("now")([])  # 読むだけで、書き換えない
 
 
 # ---- 追加 ----
 
 
-def test_improve_adds_command_without_restart(home, features_path, capfd):
-    before = features_path.read_bytes()
+def test_improve_adds_command_without_restart(home, plugins_path, capfd):
     shell = make(HELLO)
     assert shell.run_line("improve What's *new* | あいさつ") == 0
     out = capfd.readouterr().out
@@ -61,42 +64,81 @@ def test_improve_adds_command_without_restart(home, features_path, capfd):
     assert "hello " in complete("hel", shell.command_names())[1]
     assert shell.run_line("now") == 0
 
-    [backup] = backups(features_path)
-    assert backup.read_bytes() == before
-    assert re.fullmatch(r"features_\d{8}_\d{6}_\d{6}\.py", backup.name)
-    assert "hello" in Shell().features  # 次に起動したときも使える
+    assert HELLO in (plugins_path / "hello.py").read_text("utf-8")
+    assert "hello" in Shell().command_names()  # 次に起動したときも使える
 
 
-def test_only_features_file_is_changed(home, features_path):
-    others = features_path.parent / "my_shell.py"
+def test_only_plugins_folder_is_changed(home, plugins_path):
+    others = plugins_path.parent / "my_shell.py"
     others.write_text("x = 1\n")
+    now = (plugins_path / "now.py").read_bytes()
     make(HELLO).run_line("improve x")
-    names = {p.name for p in features_path.parent.iterdir()}
-    assert names == {"features.py", "my_shell.py", "backup"}
-    assert others.read_text() == "x = 1\n"
+    assert files(plugins_path.parent) == ["my_shell.py", "plugins"]
+    assert files(plugins_path) == ["hello.py", "now.py"]
+    assert others.read_text() == "x = 1\n" and (plugins_path / "now.py").read_bytes() == now
     assert list(home.iterdir()) == []
 
 
+def test_plugins_are_found_while_running(home, plugins_path, capsys):
+    shell = Shell()
+    file = plugins_path / "later.py"
+    for word in ("one", "two"):  # 追加も修正も、すぐに反映される
+        file.write_text(named("later", f"return '{word}'"), encoding="utf-8")
+        assert shell.run_line("later") == 0
+        assert capsys.readouterr().out == f"{word}\n"
+    file.unlink()
+    assert "later" not in shell.command_names()
+
+
+def test_plugins_are_not_run_until_used(home, plugins_path, capsys):
+    (plugins_path / "boom.py").write_text("raise SystemExit(3)\n")
+    shell = Shell()
+    assert shell.run_line("help") == 0
+    assert "boom" in capsys.readouterr().out
+    assert shell.run_line("boom") == 1
+    assert "boom.py" in capsys.readouterr().err and shell.running
+
+
+def test_plugin_with_bom(home, plugins_path, capsys):
+    (plugins_path / "bom.py").write_text(HELLO.replace("hello", "bom"), "utf-8-sig")
+    shell = Shell()
+    assert shell.run_line("bom x") == 0
+    assert capsys.readouterr().out == "こんにちは x\n"
+    assert shell.plugins.describe("bom") == "bom [名前] : あいさつする"
+
+
+def test_help_hides_plugins_that_cannot_run(home, plugins_path):
+    (plugins_path / "ls.py").write_text(named("ls"))
+    [added] = [s for s in Shell()._help_sections() if s.title == "追加したコマンド"]
+    assert [name for name, _ in added.rows] == ["now"]
+
+
+def test_missing_plugins_folder(home, plugins_path):
+    (plugins_path / "now.py").unlink()
+    plugins_path.rmdir()
+    shell = make(HELLO)
+    assert shell.run_line("help") == 0 and shell.run_line("undo") == 1
+    assert shell.run_line("improve x") == 0 and shell.run_line("hello") == 0
+
+
 @pytest.mark.parametrize("answer", ["n", "", "はい"])
-def test_improve_needs_confirmation(home, features_path, answer, capsys):
-    before = features_path.read_bytes()
+def test_improve_needs_confirmation(home, plugins_path, answer, capsys):
     shell = make(HELLO, confirm=answer)
     assert shell.run_line("improve x") == 1
     assert HELLO in capsys.readouterr().out
-    assert features_path.read_bytes() == before
-    assert "hello" not in shell.features and backups(features_path) == []
+    assert files(plugins_path) == ["now.py"]
 
 
 @pytest.mark.parametrize("name", ["ls", "cd", "improve", "now", "myalias", "pytool"])
-def test_existing_name_is_refused(home, features_path, monkeypatch, name):
-    before = features_path.read_bytes()
+def test_existing_name_is_refused(home, plugins_path, monkeypatch, name):
+    before = files(plugins_path)
     which = lambda n, *a: "/bin/pytool" if n == "pytool" else None  # noqa: E731
     monkeypatch.setattr(my_shell.shutil, "which", which)
     shell = make(named(name))
     shell.run_line("alias myalias=ls")
     assert shell.run_line("improve x") == 1
     assert shell.confirm.messages == []
-    assert features_path.read_bytes() == before
+    assert files(plugins_path) == before
 
 
 # ---- 検査 ----
@@ -133,16 +175,15 @@ def test_check_returns_name():
         named("a", "from numpy.linalg import norm"),
         named("a", "from . import my_shell"),
         named("a", "return ("),
-        named("a", "x = '''\n# end improve: a\n'''"),
     ],
 )
-def test_check_refuses(home, features_path, code):
+def test_check_refuses(home, plugins_path, code):
     with pytest.raises(ImproveError):
         check(code)
-    before = features_path.read_bytes()
+    before = files(plugins_path)
     shell = make(code)
     assert shell.run_line("improve x") == 1
-    assert shell.confirm.messages == [] and features_path.read_bytes() == before
+    assert shell.confirm.messages == [] and files(plugins_path) == before
 
 
 def test_extract_code():
@@ -182,37 +223,28 @@ def test_risk_is_shown_before_confirmation(home, capsys):
 # ---- 問題があれば元に戻す ----
 
 
-def test_restores_when_result_is_broken(home, features_path, monkeypatch, capsys):
-    before = features_path.read_bytes()
+def test_removes_file_when_it_cannot_be_loaded(
+    home, plugins_path, monkeypatch, capsys
+):
     monkeypatch.setattr(improver, "check", lambda code: "bad")
     monkeypatch.setattr(improver, "find_risks", lambda code: [])
     shell = make("def cmd_bad(args:\n    pass")
     assert shell.run_line("improve x") == 1
     assert "SyntaxError" in capsys.readouterr().err
-    assert features_path.read_bytes() == before
-    assert len(backups(features_path)) == 1
+    assert files(plugins_path) == ["now.py"]
     assert shell.run_line("now") == 0
 
 
-def test_restores_when_interrupted(features_path, monkeypatch):
-    before = features_path.read_bytes()
-    file = FeatureFile(str(features_path))
+def test_removes_file_when_interrupted(plugins_path, monkeypatch):
+    folder = PluginFolder(str(plugins_path))
 
-    def interrupted():
+    def interrupted(name):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(file, "load", interrupted)
+    monkeypatch.setattr(folder, "load", interrupted)
     with pytest.raises(KeyboardInterrupt):
-        file.add(HELLO)
-    assert features_path.read_bytes() == before
-
-
-def test_broken_features_file_does_not_stop_shell(home, features_path, capsys):
-    for text in ("def broken(", "raise SystemExit(3)"):
-        features_path.write_text(text)
-        shell = Shell()
-        assert "features.py" in capsys.readouterr().err
-        assert shell.run_line("pwd") == 0
+        folder.add(HELLO)
+    assert files(plugins_path) == ["now.py"]
 
 
 @pytest.mark.parametrize("body", ["raise ValueError('だめ')", "import sys; sys.exit(0)"])
@@ -226,38 +258,48 @@ def test_failing_feature_does_not_stop_shell(home, body):
 # ---- undo ----
 
 
-def test_undo_removes_in_reverse_order(home, features_path, capsys):
-    before = features_path.read_bytes()
-    make(HELLO).run_line("improve x")
-    make(named("second")).run_line("improve x")
+def test_undo_removes_in_reverse_order(home, plugins_path, capsys):
+    make(named("zzz")).run_line("improve x")
+    make(named("aaa")).run_line("improve x")
     shell = Shell(confirm=Confirm("y"))
     capsys.readouterr()
     assert shell.run_line("undo") == 0
-    assert "取り消しました: second" in capsys.readouterr().out
-    assert "second" not in shell.features and "hello" in shell.features
+    assert "取り消しました: aaa" in capsys.readouterr().out
+    assert files(plugins_path) == ["now.py", "zzz.py"]
     assert shell.run_line("undo") == 0
-    assert features_path.read_bytes() == before
-    assert len(backups(features_path)) == 4
+    assert files(plugins_path) == ["now.py"]
+    assert len(backups(plugins_path)) == 2
     assert shell.run_line("undo") == 1  # 見本のnowは取り消さない
-    assert "now" in shell.features
 
 
-def test_undo_needs_confirmation(home, features_path):
+def test_backup_names_do_not_collide(plugins_path, monkeypatch):
+    class Frozen(improver.datetime):
+        @classmethod
+        def now(cls):
+            return cls(2026, 1, 1)
+
+    monkeypatch.setattr(improver, "datetime", Frozen)
+    folder = PluginFolder(str(plugins_path))
+    for _ in range(3):
+        folder.add(HELLO)
+        folder.remove("hello")
+    assert len(backups(plugins_path)) == 3
+
+
+def test_undo_needs_confirmation(home, plugins_path):
     make(HELLO).run_line("improve x")
-    before = features_path.read_bytes()
     shell = Shell(confirm=Confirm("n"))
     assert shell.run_line("undo") == 1
     assert "hello" in shell.confirm.messages[0]
-    assert features_path.read_bytes() == before and "hello" in shell.features
+    assert files(plugins_path) == ["hello.py", "now.py"]
 
 
-def test_undo_keeps_code_written_by_hand(home, features_path):
+def test_undo_keeps_files_written_by_hand(home, plugins_path):
     make(HELLO).run_line("improve x")
-    with open(features_path, "a", encoding="utf-8") as f:
-        f.write("\n\n" + named("mine") + "\n")
+    (plugins_path / "mine.py").write_text(named("mine") + "\n")
     shell = Shell(confirm=Confirm("y"))
     assert shell.run_line("undo") == 0
-    assert set(shell.features) == {"now", "mine"}
+    assert files(plugins_path) == ["mine.py", "now.py"]
 
 
 @pytest.mark.parametrize("line", ["improve", "undo x", "undo | sort", "ls | improve x"])
@@ -265,3 +307,29 @@ def test_usage(home, line):
     shell = make(HELLO)
     assert shell.run_line(line) == 2
     assert shell.model.prompts == []
+
+
+# ---- aiの提案から追加 ----
+
+
+class Answers(FakeModel):
+    """聞かれるたびに、次の答えを返すモデル。"""
+
+    def ask(self, prompt, *, system):
+        self.prompts.append(prompt)
+        return self.answer.pop(0)
+
+
+def test_ai_can_propose_improve(home, plugins_path):
+    model = Answers(["improve あいさつする「hello」 | コマンド", HELLO])
+    shell = Shell(confirm=Confirm("y"), model=model)
+    assert shell.run_line("ai あいさつしたい") == 0
+    assert "あいさつする「hello」 | コマンド" in model.prompts[1]  # 記号も文章のまま
+    assert len(shell.confirm.messages) == 2  # 実行の確認と、コードの確認
+    assert files(plugins_path) == ["hello.py", "now.py"]
+
+
+def test_ai_improve_can_be_cancelled(home, plugins_path):
+    shell = Shell(confirm=Confirm("n"), model=Answers(["improve x"]))
+    assert shell.run_line("ai x") == 1
+    assert len(shell.model.prompts) == 1 and files(plugins_path) == ["now.py"]

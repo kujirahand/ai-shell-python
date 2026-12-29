@@ -1,4 +1,7 @@
-"""AIが書いたコマンドを検査し、features.pyに書き足す。"""
+"""AIが書いたコマンドを検査し、pluginsフォルダに保存して、実行時に読み込む。
+
+1つのコマンドを「コマンド名.py」の1つのファイルにする。
+"""
 
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ from typing import NamedTuple
 from ai_helper import AIError, Model
 
 PREFIX = "cmd_"
+NAME = re.compile(r"[a-z][a-z0-9_]*")
 Feature = Callable[[list[str]], object]
 
 
@@ -105,13 +109,11 @@ def check(code: str) -> str:
     ):
         raise ImproveError("関数の引数は、文字列のリスト1つだけにしてください")
     name = function.name.removeprefix(PREFIX)
-    if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+    if not NAME.fullmatch(name):
         raise ImproveError(f"コマンド名に使えない文字があります: {name}")
     for module in _imported_modules(tree):
         if module not in sys.stdlib_module_names:
             raise ImproveError(f"標準ライブラリではないモジュールを使っています: {module}")
-    if any(MARKER.match(line) for line in code.splitlines()):
-        raise ImproveError("コードに、追加の目印と同じ行が含まれています")
     return name
 
 
@@ -162,81 +164,111 @@ def _imported_modules(tree: ast.AST) -> set[str]:
     return modules
 
 
-# ---- features.pyの読み書き ----
+# ---- pluginsフォルダの読み書き ----
 
-# 追加した範囲の目印。undoが、手で書いた部分に触れずに取り消すために使う
-MARKER = re.compile(r"\s*# (?:end )?improve: ")
-BLOCK = re.compile(
-    r"\n\n# improve: (\w+) [^\n]*\n(.*?)\n# end improve: \1\n", re.DOTALL
-)
+# improveで追加したファイルの1行目。数字は追加した順で、undoが使う
+HEADER = re.compile(r"# improve: (\d+) [^\n]*\n")
 
 
 class Added(NamedTuple):
     name: str
     code: str
+    number: int
 
 
-class FeatureFile:
-    """書き換えるのはpathのファイルだけ。複製は、同じ場所のbackupフォルダに置く。"""
+class PluginFolder:
+    """pathのフォルダにあるコマンド。取り消したものは、隣のbackupフォルダに残す。
+
+    ファイルは使うたびに調べて読むので、起動中に追加や修正をしても反映される。
+    """
 
     def __init__(self, path: str) -> None:
         self.path = Path(path)
         self.backup_folder = self.path.parent / "backup"
 
-    def load(self) -> dict[str, Feature]:
-        """コマンド名と関数の対応を返す。読み込めなければImproveError。"""
-        try:
-            source = self.path.read_text(encoding="utf-8")
-            scope: dict[str, object] = {"__name__": "features"}
-            exec(compile(source, str(self.path), "exec"), scope)
-        except (Exception, SystemExit) as e:
-            message = f"{self.path.name}を読み込めません: {type(e).__name__}: {e}"
-            raise ImproveError(message) from e
-        return {
-            name.removeprefix(PREFIX): value
-            for name, value in scope.items()
-            if name.startswith(PREFIX) and callable(value)
-        }
+    def names(self) -> list[str]:
+        """コマンド名の一覧。コードは読み込まない。"""
+        return sorted(
+            file.stem
+            for file in self.path.glob("*.py")
+            if NAME.fullmatch(file.stem) and file.is_file()
+        )
 
-    def add(self, code: str) -> dict[str, Feature]:
-        """末尾に書き足し、読み込み直した結果を返す。問題があれば元に戻す。"""
+    def load(self, name: str) -> Feature:
+        """コマンドの関数を返す。読み込めなければImproveError。"""
+        file = self._file(name)
+        try:
+            scope: dict[str, object] = {"__name__": f"plugins.{name}"}
+            exec(compile(self._read(name), str(file), "exec"), scope)
+        except (Exception, SystemExit) as e:
+            message = f"{file.name}を読み込めません: {type(e).__name__}: {e}"
+            raise ImproveError(message) from e
+        function = scope.get(PREFIX + name)
+        if not callable(function):
+            raise ImproveError(f"{file.name}に関数 {PREFIX}{name} がありません")
+        return function
+
+    def describe(self, name: str) -> str:
+        """関数のdocstringの1行目。helpを表示するだけでコードが動かないようにする。"""
+        try:
+            tree = ast.parse(self._read(name))
+        except (OSError, SyntaxError, ValueError):
+            return "(読み込めません)"
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name == PREFIX + name:
+                lines = (ast.get_docstring(node) or "").strip().splitlines()
+                return lines[0] if lines else "(説明なし)"
+        return "(読み込めません)"
+
+    def add(self, code: str) -> str:
+        """新しいファイルに保存し、コマンド名を返す。読み込めなければ残さない。"""
         name = check(code)
-        source = self.path.read_text(encoding="utf-8")
-        if source and not source.endswith("\n"):
-            source += "\n"
+        last = self.last_added()
+        number = last.number + 1 if last else 1
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        block = f"\n\n# improve: {name} {now}\n{code}\n# end improve: {name}\n"
-        return self._replace(source + block, lambda features: name in features)
+        self.path.mkdir(exist_ok=True)
+        file = self._file(name)
+        output = open(file, "x", encoding="utf-8")  # すでにあるものは上書きしない
+        try:
+            with output:
+                output.write(f"# improve: {number} {now}\n{code}\n")
+            self.load(name)
+        except BaseException:  # Ctrl+Cで中断したときも、途中の状態を残さない
+            file.unlink()
+            raise
+        return name
 
     def last_added(self) -> Added | None:
-        blocks = list(BLOCK.finditer(self.path.read_text(encoding="utf-8")))
-        return Added(blocks[-1][1], blocks[-1][2]) if blocks else None
+        """最後にimproveで追加したもの。手で書いたファイルは含まない。"""
+        added = []
+        for name in self.names():
+            source = self._file(name).read_text(encoding="utf-8", errors="replace")
+            if header := HEADER.match(source):
+                added.append(Added(name, source[header.end() :], int(header[1])))
+        return max(added, key=lambda item: item.number, default=None)
 
-    def remove_last(self) -> dict[str, Feature]:
-        """最後に追加した範囲を取り除き、読み込み直した結果を返す。"""
-        source = self.path.read_text(encoding="utf-8")
-        *_, last = BLOCK.finditer(source)
-        rest = source[: last.start()] + source[last.end() :]
-        return self._replace(rest, lambda features: last[1] not in features)
+    def remove(self, name: str) -> None:
+        """backupフォルダに複製してから削除する。"""
+        file = self._file(name)
+        self._backup(name, file.read_bytes())
+        file.unlink()
 
-    def _replace(
-        self, source: str, is_expected: Callable[[dict[str, Feature]], bool]
-    ) -> dict[str, Feature]:
-        original = self.path.read_bytes()
-        self._backup(original)
-        try:
-            self.path.write_text(source, encoding="utf-8")
-            features = self.load()
-            if not is_expected(features):
-                raise ImproveError("書き換えた結果が正しくありません")
-            return features
-        except BaseException:  # Ctrl+Cで中断したときも、途中の状態を残さない
-            self.path.write_bytes(original)
-            raise
+    def _file(self, name: str) -> Path:
+        return self.path / f"{name}.py"
 
-    def _backup(self, data: bytes) -> None:
+    def _read(self, name: str) -> str:
+        # エディターによっては先頭にBOMが付き、そのままでは構文の誤りになる
+        return self._file(name).read_text(encoding="utf-8-sig")
+
+    def _backup(self, name: str, data: bytes) -> None:
         self.backup_folder.mkdir(exist_ok=True)
         now = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        target = self.backup_folder / f"{self.path.stem}_{now}{self.path.suffix}"
-        with open(target, "xb") as f:
-            f.write(data)
+        number = 0
+        while True:  # 時刻が同じになる環境があるので、重なったら番号を付ける
+            suffix = f"_{number}" if number else ""
+            try:
+                with open(self.backup_folder / f"{name}_{now}{suffix}.py", "xb") as f:
+                    f.write(data)
+                return
+            except FileExistsError:
+                number += 1

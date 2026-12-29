@@ -5,8 +5,8 @@ import my_shell
 from my_shell import Shell
 
 
-FEATURES = '''\
-"""テスト用のfeatures.py"""
+NOW_PLUGIN = '''\
+"""テスト用のnow.py"""
 
 from __future__ import annotations
 
@@ -34,14 +34,15 @@ def shell(home):
 
 
 @pytest.fixture(autouse=True)
-def features_path(tmp_path_factory, monkeypatch):
-    """features.pyは、一時フォルダに作ったものを使う。
+def plugins_path(tmp_path_factory, monkeypatch):
+    """pluginsフォルダは、一時フォルダに作ったものを使う。
 
-    本体を複製すると、improveで追加したコマンドによって結果が変わってしまう。
+    本体のものを使うと、improveで追加したコマンドによって結果が変わってしまう。
     """
-    path = tmp_path_factory.mktemp("shell") / "features.py"
-    path.write_text(FEATURES, encoding="utf-8")
-    monkeypatch.setattr(my_shell, "FEATURES_PATH", str(path))
+    path = tmp_path_factory.mktemp("shell") / "plugins"
+    path.mkdir()
+    (path / "now.py").write_text(NOW_PLUGIN, encoding="utf-8")
+    monkeypatch.setattr(my_shell, "PLUGINS_PATH", str(path))
     return path
 
 
