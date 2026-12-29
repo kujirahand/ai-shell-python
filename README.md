@@ -1,4 +1,4 @@
-# kai shell — Kujira AI Shell
+# kai shell — Kujirahand AI Shell
 
 > 書籍に掲載しているバージョンは、[こちら](https://github.com/kujirahand/ai-shell-python/tree/0.0.1)にあります。現在のバージョンとは名前も使い方も異なりますので注意してください。
 
