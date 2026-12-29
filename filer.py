@@ -299,16 +299,25 @@ def rm(args: list[str], confirm: Confirm) -> str:
         _confirm_removal(paths, confirm)
 
     messages = []
+    removed = []  # 画面に表示する、種類とパスの組
     for path in paths:
         if not os.path.lexists(path):
             continue  # 先に削除したフォルダの中にあった
+        kind = _kind(path)  # 削除すると調べられなくなる
         with _report_done(messages):
             if _is_real_folder(path):
                 shutil.rmtree(path)
             else:
                 os.unlink(path)
         messages.append(f"削除しました: {path}")
-    return "\n".join(messages)
+        removed.append((kind, path))
+    return Styled("\n".join(messages), partial(ui.show_removed, removed))
+
+
+def _kind(path: str) -> str:
+    if os.path.islink(path):
+        return "リンク"
+    return "フォルダ" if os.path.isdir(path) else "ファイル"
 
 
 def _confirm_removal(paths: list[str], confirm: Confirm) -> None:
