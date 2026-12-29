@@ -278,22 +278,25 @@ def mv(args: list[str], confirm: Confirm) -> str:
 
 
 def rm(args: list[str], confirm: Confirm) -> str:
-    paths = list(dict.fromkeys(_paths(args, 1)))  # 重複を除く
+    options, paths = _flags(args, "frR")
+    if not paths:
+        raise UsageError("引数の数が違います")
+    force = "f" in options
+    paths = list(dict.fromkeys(paths))  # 重複を除く
+    if force:  # ないものは、エラーにせず無視する
+        paths = [path for path in paths if os.path.lexists(path)]
     for path in paths:
         if os.path.basename(path) in (".", ".."):
             raise FilerError(f"{path}: 「.」や「..」で終わる指定では削除できません")
         _require_exists(path)
         if _is_real_folder(path) and _is_same_or_parent(path, os.getcwd()):
             raise FilerError(f"{path}: 作業フォルダを含むフォルダは削除できません")
+        # 確認しないので、フォルダは -r で明示されたときだけ削除する
+        if force and _is_real_folder(path) and not set(options) & set("rR"):
+            raise FilerError(f"{path}: フォルダを確認せずに削除するには -rf を指定します")
 
-    targets = [_describe_target(path) for path in paths]
-    if len(targets) == 1:
-        message = f"{targets[0]}を削除します。"
-    else:
-        listing = "".join(f"  {target}\n" for target in targets)
-        message = f"{listing}以上の{len(targets)}件を削除します。"
-    if not confirmed(confirm, message, DELETE):
-        raise FilerError("削除を中止しました")
+    if not force:
+        _confirm_removal(paths, confirm)
 
     messages = []
     for path in paths:
@@ -306,6 +309,17 @@ def rm(args: list[str], confirm: Confirm) -> str:
                 os.unlink(path)
         messages.append(f"削除しました: {path}")
     return "\n".join(messages)
+
+
+def _confirm_removal(paths: list[str], confirm: Confirm) -> None:
+    targets = [_describe_target(path) for path in paths]
+    if len(targets) == 1:
+        message = f"{targets[0]}を削除します。"
+    else:
+        listing = "".join(f"  {target}\n" for target in targets)
+        message = f"{listing}以上の{len(targets)}件を削除します。"
+    if not confirmed(confirm, message, DELETE):
+        raise FilerError("削除を中止しました")
 
 
 def _describe_target(path: str) -> str:
@@ -356,7 +370,12 @@ COMMANDS: dict[str, Command] = {
     ),
     "cp": Command(cp, "cp 元... 先", "ファイルやフォルダをコピーする(上書きしない)"),
     "mv": Command(mv, "mv 元... 先", "ファイルやフォルダを移動する(上書きしない)"),
-    "rm": Command(rm, "rm パス...", "確認してから、ファイルやフォルダを削除する"),
+    "rm": Command(
+        rm,
+        "rm [-frR] パス...",
+        "確認してから、ファイルやフォルダを削除する"
+        "(-f: 確認せず、ないものは無視する。フォルダには -rf)",
+    ),
     "mkdir": Command(mkdir, "mkdir フォルダ", "フォルダを作る"),
 }
 
