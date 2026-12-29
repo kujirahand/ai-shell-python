@@ -26,7 +26,7 @@ AIに関するコマンドの実行例は [AI機能の使い方](ai.md) を参�
 よく使うコマンドに名前を付けて、`task 名前` で実行できます。次の2つのファイルに書きます。
 
 - 設定ファイル `~/.config/kai/config.toml` の `[task]`
-- `kai_shell.py` と同じフォルダの `task.toml`（`[task]` の行は省略できる）
+- このリポジトリのフォルダの `task.toml`（`[task]` の行は省略できる）
 
 ```toml
 [task]

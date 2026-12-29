@@ -1,6 +1,6 @@
 """どこからでもシェルを起動できるように、kaiコマンドをインストールする。
 
-使い方: uv run ./install_shell.py
+使い方: uv run src/install_shell.py
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ def path_advice(target: Path) -> str | None:
 
 def main() -> int:
     if importlib.util.find_spec("rich") is None:
-        print("「uv run ./install_shell.py」で実行してください。", file=sys.stderr)
+        print("「uv run src/install_shell.py」で実行してください。", file=sys.stderr)
         return 1
     try:
         target = install(Path.home() / ".local" / "bin")

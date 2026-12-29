@@ -1,5 +1,5 @@
-import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -131,7 +131,7 @@ def test_main_reads_both_files(home, monkeypatch, capsys):
     folder.mkdir(parents=True)
     write(folder / "config.toml", "[task]\na = 'pwd'\n")
     write(home / "task.toml", "[task]\nb = 'ls'\n")
-    assert os.path.dirname(kai_shell.TASK_PATH) == os.path.dirname(kai_shell.__file__)
+    assert Path(kai_shell.TASK_PATH) == Path(kai_shell.__file__).parents[1] / "task.toml"
     monkeypatch.setattr(kai_shell, "TASK_PATH", str(home / "task.toml"))
     feed(monkeypatch, "task list", "exit 0")
     assert kai_shell.main() == 0
