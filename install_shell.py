@@ -16,7 +16,7 @@ COMMAND = "kai"
 # 作るファイルの先頭。このプログラムが作ったものかどうかも、これで見分ける
 UNIX_HEADER = "#!/bin/sh\n# kai shell launcher\nexec "
 WINDOWS_HEADER = "@echo off\r\nrem kai shell launcher\r\n"
-SHELL_PATH = Path(__file__).resolve().with_name("my_shell.py")
+SHELL_PATH = Path(__file__).resolve().with_name("kai_shell.py")
 
 
 class InstallError(Exception):

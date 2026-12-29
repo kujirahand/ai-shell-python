@@ -1,8 +1,8 @@
 import pytest
 
 import ai_helper
-import my_shell
-from my_shell import Shell
+import kai_shell
+from kai_shell import Shell
 
 
 NOW_PLUGIN = '''\
@@ -42,7 +42,7 @@ def plugins_path(tmp_path_factory, monkeypatch):
     path = tmp_path_factory.mktemp("shell") / "plugins"
     path.mkdir()
     (path / "now.py").write_text(NOW_PLUGIN, encoding="utf-8")
-    monkeypatch.setattr(my_shell, "PLUGINS_PATH", str(path))
+    monkeypatch.setattr(kai_shell, "PLUGINS_PATH", str(path))
     return path
 
 

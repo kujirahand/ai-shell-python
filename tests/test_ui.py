@@ -9,7 +9,7 @@ import line_editor
 import prompt
 import ui
 from helpers import Confirm, FakeModel, feed
-from my_shell import Shell
+from kai_shell import Shell
 
 
 def plain(text):

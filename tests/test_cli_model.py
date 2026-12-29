@@ -10,7 +10,7 @@ import pytest
 import ai_helper
 import cli_model
 from ai_helper import create_model
-from my_shell import Shell
+from kai_shell import Shell
 
 CLAUDE_LOGIN = json.dumps({"loggedIn": True, "authMethod": "claude.ai"})
 FEATURES = "apps  stable  true\nshell_tool  stable  true\nnew_one  stable  true\n"

@@ -3,7 +3,7 @@ import os
 import pytest
 
 import filer
-from my_shell import Shell
+from kai_shell import Shell
 
 
 class Answer:

@@ -22,7 +22,7 @@ kai
 
 `kai` は `~/.local/bin` に作られます。`PATH` に含まれていない場合は、インストール時に案内が表示されます。`kai` はこのフォルダのプログラムを呼び出すので、フォルダは削除せずに残してください。移動したときは、もう一度インストールします。
 
-インストールせずに試すには、このフォルダで `uv run my_shell.py` を実行します。
+インストールせずに試すには、このフォルダで `uv run kai_shell.py` を実行します。
 
 起動したら `help` でコマンドを確認できます。`ai`、`why`、`improve` をクラウドのAIで使うには、起動前に `OPENAI_API_KEY` または利用するプロバイダーのAPIキーを環境変数に設定してください。プロバイダーとモデル、起動時に実行するコマンドは、設定ファイル `~/.config/kai/config.toml` で指定できます。APIキーの代わりに、[Claude Code・Codex・Antigravityをサブスクの範囲で使う](docs/ai.md#サブスクの範囲で使うclaude-codecodexantigravity)こともできます。
 

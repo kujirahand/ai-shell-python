@@ -3,9 +3,9 @@ import sys
 
 import pytest
 
-import my_shell
+import kai_shell
 from helpers import feed, python
-from my_shell import Shell
+from kai_shell import Shell
 
 
 # ---- プロンプト ----
@@ -135,7 +135,7 @@ def test_failure_records_shell_errors_separately(shell):
 def test_large_stderr_keeps_only_the_tail(shell, capsys):
     code = "import sys; sys.stderr.write('x' * 200000 + 'END'); sys.exit(1)"
     shell.run_line(python(code))
-    assert len(shell.last_failure.stderr) == my_shell.MAX_STDERR_CHARS
+    assert len(shell.last_failure.stderr) == kai_shell.MAX_STDERR_CHARS
     assert shell.last_failure.stderr.endswith("END")
 
 
