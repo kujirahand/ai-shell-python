@@ -85,14 +85,34 @@ def test_ask(start, monkeypatch, provider):
 
 
 @pytest.mark.parametrize("provider", ANSWERS)
-def test_default_model_and_login_checked_once(start, provider):
+def test_default_model(start, provider):
     model, fake = start(provider)
     model.ask("a", system="s")
-    count = len(fake.calls)
-    model.ask("b", system="s")
     assert not any(a.startswith("--model") for call in fake.calls for a in call[0])
-    assert [c[0][1] for c in fake.calls[count:]].count("login") == 0
-    assert [c[0][1] for c in fake.calls[count:]].count("auth") == 0
+
+
+@pytest.mark.parametrize(
+    "provider, command, api_login",
+    [
+        ("claude-code", "auth", '{"loggedIn": true, "authMethod": "api_key"}'),
+        ("codex", "login", "API key configured - ***\n"),
+    ],
+)
+def test_login_is_checked_every_time(start, provider, command, api_login):
+    model, fake = start(provider)
+    model.ask("a", system="s")
+    fake.answers[command] = (0, api_login, "")  # 別の端末でログインし直した
+    fake.calls.clear()
+    with pytest.raises(cli_model.CLIError, match="サブスク"):
+        model.ask("b", system="s")
+    assert [call[0][1] for call in fake.calls] == [command]
+
+
+def test_command_in_relative_path(start, home, monkeypatch):
+    model, fake = start("agy")
+    monkeypatch.setattr(cli_model.shutil, "which", lambda name: os.path.join("bin", name))
+    model.ask("a", system="s")
+    assert fake.calls[-1][0][0] == os.path.join(os.getcwd(), "bin", "agy")
 
 
 def test_tools_are_disabled(start):

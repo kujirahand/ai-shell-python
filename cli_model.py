@@ -67,17 +67,16 @@ class CLIModel:
 
     def __init__(self, model: str = "") -> None:
         self.model_args = [f"--model={model}"] if model else []
-        self.path: str | None = None
 
     def ask(self, prompt: str, *, system: str) -> str:
+        path = shutil.which(self.command)
+        if path is None:
+            raise CLIError(f"{self.command} コマンドが見つかりません")
+        path = os.path.abspath(path)  # 一時フォルダで動かすので、相対パスは使えない
         with tempfile.TemporaryDirectory(prefix="kai-") as folder:
-            if self.path is None:
-                path = shutil.which(self.command)
-                if path is None:
-                    raise CLIError(f"{self.command} コマンドが見つかりません")
-                self.check_login(path, folder)
-                self.path = path  # ログインの確認は、最初の1回だけにする
-            return self.query(self.path, folder, prompt, system).strip()
+            # 途中でログインし直すこともあるので、問い合わせのたびに確認する
+            self.check_login(path, folder)
+            return self.query(path, folder, prompt, system).strip()
 
     def check_login(self, path: str, folder: str) -> None:
         """サブスクのアカウントでログインしていなければ、CLIErrorを送出する。"""
