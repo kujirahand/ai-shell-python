@@ -10,10 +10,11 @@ import platform
 import re
 from typing import Protocol
 
+import cli_model
 import config
 import parser
 
-DEFAULT_MODEL = "openai:gpt-6-luna"
+DEFAULT_MODEL = ("openai", "gpt-6-luna")
 TIMEOUT_SECONDS = 60
 MAX_STDERR_CHARS = 2000
 
@@ -54,10 +55,14 @@ Markdownの見出しや表は使わないでください。
 
 def create_model(config_path: str | None = None) -> Model:
     """設定に従ってモデルを作る。APIキーは環境変数から読まれる。"""
+    settings = config.load(config_path) if config_path is not None else {}
+    provider, model = config.ai_model(settings) or DEFAULT_MODEL
+    if provider in cli_model.PROVIDERS:
+        return cli_model.PROVIDERS[provider](model)
+
     from llm_ai_api import llm  # AIを使わないときの起動を遅くしない
 
-    settings = config.load(config_path) if config_path is not None else {}
-    return llm(config.model_spec(settings) or DEFAULT_MODEL, timeout=TIMEOUT_SECONDS)
+    return llm(f"{provider}:{model}", timeout=TIMEOUT_SECONDS)
 
 
 def suggest(model: Model, request: str, help_text: str) -> str:
