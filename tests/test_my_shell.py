@@ -13,13 +13,13 @@ from my_shell import Shell
 
 def test_prompt_shows_folder_and_failed_status(shell, home):
     (home / "work").mkdir()
-    assert shell.prompt() == "myshell:~$ "
+    assert shell.prompt() == "kai:~$ "
     shell.run_line("cd work")
-    assert shell.prompt() == f"myshell:~{os.sep}work$ "
+    assert shell.prompt() == f"kai:~{os.sep}work$ "
     shell.run_line("no-such-command-xyz")
-    assert shell.prompt() == f"myshell:~{os.sep}work [127]$ "
+    assert shell.prompt() == f"kai:~{os.sep}work [127]$ "
     shell.run_line("cd")
-    assert shell.prompt() == "myshell:~$ "
+    assert shell.prompt() == "kai:~$ "
 
 
 def test_prompt_outside_home_is_not_shortened(shell, home, monkeypatch):
@@ -28,7 +28,7 @@ def test_prompt_outside_home_is_not_shortened(shell, home, monkeypatch):
     monkeypatch.setenv("HOME", str(home / "me"))
     monkeypatch.setenv("USERPROFILE", str(home / "me"))
     shell.run_line("cd me2")
-    assert shell.prompt() == f"myshell:{os.getcwd()}$ "
+    assert shell.prompt() == f"kai:{os.getcwd()}$ "
 
 
 @pytest.mark.skipif(os.name == "nt", reason="使用中のフォルダは削除できない")
@@ -36,7 +36,7 @@ def test_prompt_survives_deleted_folder(shell, home):
     (home / "gone").mkdir()
     shell.run_line("cd gone")
     (home / "gone").rmdir()
-    assert shell.prompt() == "myshell:?$ "
+    assert shell.prompt() == "kai:?$ "
     assert shell.run_line("pwd") == 1
 
 

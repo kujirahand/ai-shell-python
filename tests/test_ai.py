@@ -91,16 +91,18 @@ def test_warnings_see_through_aliases(home, capsys):
     "config_text, spec",
     [
         (None, "openai:gpt-6-luna"),
-        ("[ai]\nprovider = anthropic\nmodel = claude-example\n", "anthropic:claude-example"),
-        ("[ai]\nprovider = ollama\nmodel = qwen3:8b\n", "ollama:qwen3:8b"),
+        ("startup = []\n", "openai:gpt-6-luna"),
+        ("[ai]\nprovider = 'anthropic'\nmodel = 'claude-example'\n", "anthropic:claude-example"),
+        ("[ai]\nprovider = 'ollama'\nmodel = 'qwen3:8b'\n", "ollama:qwen3:8b"),
     ],
 )
 def test_model_config_from_home(home, monkeypatch, config_text, spec):
     import my_shell
     import llm_ai_api
 
-    config = home / ".myshell-ai.ini"
+    config = home / ".config" / "kai" / "config.toml"
     if config_text is not None:
+        config.parent.mkdir(parents=True)
         config.write_text(config_text, encoding="utf-8")
     calls = []
 
@@ -118,10 +120,16 @@ def test_model_config_from_home(home, monkeypatch, config_text, spec):
 
 @pytest.mark.parametrize(
     "config_text",
-    ["provider = openai", "[ai]\nprovider = anthropic", "[ai]\nprovider = unknown\nmodel = example"],
+    [
+        "[ai]\nprovider = openai",
+        "[ai]\nprovider = 'anthropic'",
+        "[ai]\nprovider = 'openai'\nmodel = 5",
+        "[ai]\nprovider = 'unknown'\nmodel = 'example'",
+        "ai = 'openai'",
+    ],
 )
 def test_invalid_model_config_keeps_shell_running(home, monkeypatch, capsys, config_text):
-    config = home / ".myshell-ai.ini"
+    config = home / "config.toml"
     config.write_text(config_text, encoding="utf-8")
     monkeypatch.setattr(ai_helper, "create_model", create_model)
     shell = Shell(ai_config_path=str(config))
@@ -232,8 +240,8 @@ def test_ai_failure_keeps_shell_running(home, answer, capsys):
     "provider, key", [("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY")]
 )
 def test_missing_api_key_is_reported(home, monkeypatch, capsys, provider, key):
-    config = home / ".myshell-ai.ini"
-    config.write_text(f"[ai]\nprovider = {provider}\nmodel = example\n", encoding="utf-8")
+    config = home / "config.toml"
+    config.write_text(f"[ai]\nprovider = '{provider}'\nmodel = 'example'\n", encoding="utf-8")
     monkeypatch.setattr(ai_helper, "create_model", create_model)
     monkeypatch.delenv(key, raising=False)
     assert Shell(ai_config_path=str(config)).run_line("ai x") == 1

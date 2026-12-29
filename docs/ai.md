@@ -4,15 +4,15 @@
 
 ## プロバイダーとモデルを選ぶ
 
-ホームフォルダに `~/.myshell-ai.ini` を作り、`[ai]` に `provider` と `model` を指定します。`ai`、`why`、`improve` は同じ設定を使います。次の例ではAnthropicを選び、`YOUR_MODEL_ID` を利用するモデルIDに置き換えます。
+設定ファイル `~/.config/kai/config.toml` の `[ai]` に `provider` と `model` を指定します。`ai`、`why`、`improve` は同じ設定を使います。次の例ではAnthropicを選び、`YOUR_MODEL_ID` を利用するモデルIDに置き換えます。
 
-```ini
+```toml
 [ai]
-provider = anthropic
-model = YOUR_MODEL_ID
+provider = "anthropic"
+model = "YOUR_MODEL_ID"
 ```
 
-設定ファイルがない場合は、`openai` の `gpt-6-luna` を使います。設定は最初にAIへ問い合わせるときに読み込みます。起動中に編集した場合は、シェルを再起動すると反映されます。
+設定ファイルや `[ai]` がない場合は、`openai` の `gpt-6-luna` を使います。設定は最初にAIへ問い合わせるときに読み込みます。起動中に編集した場合は、シェルを再起動すると反映されます。
 
 ## APIキーを設定する
 
@@ -31,7 +31,7 @@ model = YOUR_MODEL_ID
 
 ```sh
 export ANTHROPIC_API_KEY="YOUR_API_KEY"
-uv run my_shell.py
+kai
 ```
 
 認証なしで動かしているOllama（`ollama`）、LM Studio（`lmstudio`）、Strata（`strata`）にも接続できます。接続先が認証を要求する場合は、それぞれ `OLLAMA_API_KEY`、`LMSTUDIO_API_KEY`、`STRATA_API_KEY` を設定します。

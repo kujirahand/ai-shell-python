@@ -1,4 +1,4 @@
-"""自分専用のシェル。入力を読み、解釈し、実行する流れを繰り返す。"""
+"""kai shell(Kujira AI Shell)。入力を読み、解釈し、実行する流れを繰り返す。"""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from typing import IO
 
 import ai_helper
 import completer
+import config
 import filer
 import improver
 import line_editor
@@ -54,7 +55,8 @@ class Shell:
     confirm は確認の入力に使う関数で、質問文を受け取り、答えの文字列を返す。
     history_path は履歴を保存するファイルで、Noneなら保存しない。
     model はAIのモデルで、Noneなら最初に使うときに作る。
-    ai_config_path はAIの設定ファイルで、Noneなら既定のモデルを使う。
+    ai_config_path はAIの設定を書いた設定ファイルで、Noneなら既定のモデルを使う。
+    old_history_path は以前の履歴のファイルで、history_pathがまだなければ引き継ぐ。
     """
 
     def __init__(
@@ -63,6 +65,7 @@ class Shell:
         history_path: str | None = None,
         model: ai_helper.Model | None = None,
         ai_config_path: str | None = None,
+        old_history_path: str | None = None,
     ) -> None:
         self.confirm = confirm
         self.model = model
@@ -70,7 +73,7 @@ class Shell:
         self.running = True
         self.last_status = 0
         self.last_failure: Failure | None = None
-        self.history = History(history_path)
+        self.history = History(history_path, old_history_path)
         self.aliases: dict[str, str] = {}
         self._paint = prompt.plain
         self._two_line_prompt = False
@@ -113,21 +116,16 @@ class Shell:
         )
 
     def run_config(self, path: str) -> None:
-        """設定ファイルのコマンドを順に実行する。誤りがあっても続ける。"""
+        """設定ファイルのstartupのコマンドを順に実行する。誤りがあっても続ける。"""
         try:
-            with open(path, encoding="utf-8-sig", errors="replace") as f:
-                lines = f.read().splitlines()
-        except FileNotFoundError:
+            commands = config.startup_commands(config.load(path))
+        except config.ConfigError as e:
+            self.error(str(e))
             return
-        except OSError as e:
-            self.error(f"設定ファイルを読めません: {path}: {e.strerror}")
-            return
-        for number, line in enumerate(lines, 1):
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
+        for line in commands:
             self.last_status = 0
             if self.run_line(line) != 0 and self.running:
-                self.error(f"設定ファイルの{number}行目が失敗しました: {line}")
+                self.error(f"設定ファイルのstartupのコマンドが失敗しました: {line}")
             if not self.running:  # 終了コマンドが書かれていた
                 return
         self.last_status = 0
@@ -224,7 +222,7 @@ class Shell:
     def error(self, message: str) -> None:
         """シェル自身のエラーを表示し、失敗の情報としても記録する。"""
         ui.show_error(message)
-        self._record_stderr(f"myshell: {message}\n")
+        self._record_stderr(f"kai: {message}\n")
 
     # ---- 「|」と「>」でつないだコマンドの実行 ----
 
@@ -707,12 +705,15 @@ def _encoding() -> str:
 def main() -> int:
     # 画面の文字コードで表せないファイル名があっても、表示を失敗させない
     sys.stdout.reconfigure(errors="backslashreplace")
-    home = os.path.expanduser("~")
+    path = config.default_path()
     shell = Shell(
-        history_path=os.path.join(home, ".myshell_history"),
-        ai_config_path=os.path.join(home, ai_helper.CONFIG_FILENAME),
+        history_path=config.history_path(),
+        ai_config_path=path,
+        old_history_path=os.path.join(os.path.expanduser("~"), ".myshell_history"),
     )
-    shell.run_config(os.path.join(home, ".myshellrc"))
+    for old in config.unused_old_files(path):
+        ui.show_warning(f"{old} は使われません。{config.DISPLAY_PATH} に書き直してください")
+    shell.run_config(path)
     return shell.loop()
 
 
