@@ -12,6 +12,7 @@ import shutil
 import stat
 from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from itertools import islice
 from pathlib import Path
 from typing import NamedTuple
@@ -38,31 +39,161 @@ class UsageError(FilerError):
 # ---- 表示するコマンド ----
 
 
+LS_OPTIONS = "aAl1hdrRtS"
+
+
+class Entry(NamedTuple):
+    """lsで並べる1件。"""
+
+    name: str
+    path: str
+    info: os.stat_result
+
+
 def ls(args: list[str], confirm: Confirm) -> str:
-    paths = _paths(args, 0) or ["."]
-    if len(paths) == 1 and os.path.isdir(paths[0]):
-        with os.scandir(paths[0]) as entries:
-            items = [(entry.name, entry.path) for entry in entries]
+    options, paths = _flags(args, LS_OPTIONS)
+    paths = paths or ["."]
+    if "d" in options:
+        sections = [("", _ls_entries([(path, path) for path in paths], options))]
+    elif "R" in options:
+        sections = _ls_recursive(paths, options)
+    elif len(paths) == 1 and os.path.isdir(paths[0]):
+        sections = [("", _ls_folder(paths[0], options))]
     else:  # 複数のときは、フォルダの中身ではなく、指定されたもの自身を並べる
-        items = [(path, path) for path in paths]
+        sections = [("", _ls_entries([(path, path) for path in paths], options))]
+
+    texts = []
+    shows: list[Callable[[], None]] = []
+    for title, content in sections:
+        if isinstance(content, str):  # 読めなかったフォルダ
+            text, show = content, partial(ui.show_lines, [[(content, prompt.RED)]])
+        else:
+            text, show = _ls_format(content, options)
+        if title:
+            text = f"{title}:\n{text}" if text else f"{title}:"
+        texts.append(text)
+        shows.append(show)
+
+    def show_all() -> None:
+        for i, ((title, _), show) in enumerate(zip(sections, shows)):
+            if i:
+                print()
+            if title:
+                ui.show_lines([[(f"{title}:", prompt.BOLD_BLUE)]])
+            show()
+
+    return Styled("\n\n".join(texts), show_all)
+
+
+def ll(args: list[str], confirm: Confirm) -> str:
+    return ls(["-l", *args], confirm)
+
+
+def _ls_folder(folder: str, options: str) -> list[Entry]:
+    with os.scandir(folder) as entries:
+        items = [(entry.name, entry.path) for entry in entries]
+    if "a" not in options and "A" not in options:
+        items = [item for item in items if not item[0].startswith(".")]
+    if "a" in options:
+        items += [(name, os.path.join(folder, name)) for name in (".", "..")]
+    return _ls_entries(items, options)
+
+
+def _ls_entries(items: list[tuple[str, str]], options: str) -> list[Entry]:
+    """名前とパスの組を、指定された順に並べて返す。"""
+    entries = [Entry(name, path, os.lstat(path)) for name, path in _folders_first(items)]
+    order = [option for option in options if option in "tS"]
+    if order and order[-1] == "t":  # 両方あるときは、後の指定に従う
+        entries.sort(key=lambda entry: -entry.info.st_mtime_ns)
+    elif order:
+        entries.sort(key=lambda entry: -entry.info.st_size)
+    return entries[::-1] if "r" in options else entries
+
+
+def _ls_recursive(
+    paths: list[str], options: str
+) -> list[tuple[str, list[Entry] | str]]:
+    """下の階層も含めた、見出しと一覧の組を返す。"""
+    sections: list[tuple[str, list[Entry] | str]] = []
+    files = [(path, path) for path in paths if not os.path.isdir(path)]
+    if files:
+        sections.append(("", _ls_entries(files, options)))
+    folders = [(path, path) for path in paths if os.path.isdir(path)]
+    rest = [entry.path for entry in _ls_entries(folders, options)][::-1]
+    top = set(rest)
+    while rest:
+        folder = rest.pop()
+        try:
+            entries = _ls_folder(folder, options)
+        except OSError as e:
+            if folder in top:
+                raise
+            sections.append((folder, f"[読めません: {e.strerror}]"))
+            continue
+        sections.append((folder, entries))
+        # リンクをたどると循環することがあるので、中には入らない
+        below = [e.path for e in entries if e.name not in (".", "..")]
+        rest += [path for path in reversed(below) if _is_real_folder(path)]
+    return sections
+
+
+def _ls_format(entries: list[Entry], options: str) -> tuple[str, Callable[[], None]]:
+    """一覧の文字列と、画面に表示する関数を返す。"""
+    labels = [_label(entry.name, entry.path) for entry in entries]
+    if "1" in options:
+        return "\n".join(map(_text, labels)), partial(ui.show_lines, labels)
+
+    columns = [
+        ui.Column("サイズ", prompt.YELLOW, right=True),
+        ui.Column("更新日時", prompt.DIM),
+    ]
+    details: list[list[str]] = [[] for _ in entries]
+    if "l" in options:
+        columns = [
+            ui.Column("権限", prompt.GREEN),
+            ui.Column("リンク数", prompt.DIM, right=True),
+            ui.Column("所有者", prompt.CYAN),
+            ui.Column("グループ", prompt.CYAN),
+            *columns,
+        ]
+        details = [
+            [stat.filemode(e.info.st_mode), str(e.info.st_nlink), *_owner(e.info)]
+            for e in entries
+        ]
+
     rows = []
     screen_rows = []
-    for name, full in _folders_first(items):
-        info = os.lstat(full)
-        size = f"{info.st_size:,}" if stat.S_ISREG(info.st_mode) else "-"
-        updated = datetime.fromtimestamp(info.st_mtime).strftime("%Y-%m-%d %H:%M")
-        label = _label(name, full)
-        rows.append((size, updated, _text(label)))
-        if size != "-":
-            size = _readable_size(info.st_size)
-        screen_rows.append((size, updated, label))
-    width = max((len(size) for size, _, _ in rows), default=0)
-    text = "\n".join(f"{size:>{width}}  {date}  {name}" for size, date, name in rows)
-    lines = [
-        [(f"{size:>8}  ", prompt.YELLOW), (f"{date}  ", prompt.DIM), *label]
-        for size, date, label in screen_rows
-    ]
-    return Styled(text, lambda: ui.show_lines(lines))
+    for entry, detail in zip(entries, details):
+        size = screen_size = "-"
+        if stat.S_ISREG(entry.info.st_mode):
+            screen_size = _readable_size(entry.info.st_size)
+            size = screen_size if "h" in options else f"{entry.info.st_size:,}"
+        updated = datetime.fromtimestamp(entry.info.st_mtime).strftime("%Y-%m-%d %H:%M")
+        rows.append([*detail, size, updated])
+        screen_rows.append([*detail, screen_size, updated])
+    text = "\n".join(
+        "  ".join([*cells, _text(label)])
+        for cells, label in zip(ui.align(columns, rows), labels)
+    )
+    return text, partial(ui.show_table, columns, screen_rows, labels)
+
+
+def _owner(info: os.stat_result) -> tuple[str, str]:
+    """所有者とグループの名前。名前がなければ番号、Windowsでは「-」。"""
+    try:
+        import grp
+        import pwd
+    except ImportError:
+        return "-", "-"
+    try:
+        user = pwd.getpwuid(info.st_uid).pw_name
+    except KeyError:
+        user = str(info.st_uid)
+    try:
+        group = grp.getgrgid(info.st_gid).gr_name
+    except KeyError:
+        group = str(info.st_gid)
+    return user, group
 
 
 def tree(args: list[str], confirm: Confirm) -> str:
@@ -200,7 +331,19 @@ class Command(NamedTuple):
 
 
 COMMANDS: dict[str, Command] = {
-    "ls": Command(ls, "ls [パス...]", "一覧を、サイズと更新日時を付けて表示する"),
+    "ls": Command(
+        ls,
+        f"ls [-{LS_OPTIONS}] [パス...]",
+        "一覧を、サイズと更新日時を付けて表示する"
+        "(-A: 隠しファイルも、-a: さらに . と .. も、-l: 権限と所有者も、-1: 名前だけ、"
+        "-h: 読みやすい単位、-d: フォルダ自身、-R: 下の階層も、"
+        "-t: 新しい順、-S: 大きい順、-r: 逆順)",
+    ),
+    "ll": Command(
+        ll,
+        f"ll [-{LS_OPTIONS}] [パス...]",
+        "一覧を、権限と所有者も付けて表示する(ls -l と同じ)",
+    ),
     "tree": Command(
         tree,
         "tree [-L 階層数] [フォルダ]",
@@ -229,6 +372,27 @@ def _paths(args: list[str], least: int, most: int | None = None) -> list[str]:
     if len(args) < least or (most is not None and len(args) > most):
         raise UsageError("引数の数が違います")
     return [_clean(arg) for arg in args]
+
+
+def _flags(args: list[str], allowed: str) -> tuple[str, list[str]]:
+    """「-lA」のような1文字のオプションを取り出し、パスと一緒に返す。
+
+    「--」より後は、「-」で始まっていてもパスとして扱う。
+    """
+    options = ""
+    paths = []
+    for i, arg in enumerate(args):
+        if arg == "--":
+            paths += args[i + 1 :]
+            break
+        if arg.startswith("-") and arg != "-":
+            for option in arg[1:]:
+                if option not in allowed:
+                    raise UsageError(f"{arg}: 使えないオプションです")
+            options += arg[1:]
+        else:
+            paths.append(arg)
+    return options, [_clean(path) for path in paths]
 
 
 def _clean(path: str) -> str:

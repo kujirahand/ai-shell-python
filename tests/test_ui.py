@@ -168,6 +168,39 @@ def test_ls_on_screen(screen, files):
     assert "5.2 KB" in out and "5,300" not in out
 
 
+def test_ls_table(screen, files, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "120")
+    (files / "[red]y.txt").write_text("")
+    make().run_line("ls -l")
+    out = screen.readouterr().out
+    text = plain(out)
+    assert "権限" in text and "所有者" in text and "名前" in text
+    assert "[red]y.txt" in out and "-rw" in out
+    make().run_line("ls -R")
+    out = screen.readouterr().out
+    assert f"docs{os.sep}" in out and "[red]x.txt" in out
+    make().run_line("ls -1")
+    assert "名前" not in screen.readouterr().out
+
+
+@pytest.mark.parametrize("option", ["", "-l"])
+@pytest.mark.parametrize("columns", ["20", "50", "80"])
+def test_ls_loses_nothing_on_narrow_screen(screen, files, monkeypatch, option, columns):
+    monkeypatch.setenv("COLUMNS", columns)
+    name = "n" * 100
+    (files / name).write_text("")
+    make().run_line(f"ls {option}")
+    out = screen.readouterr().out
+    assert "…" not in out and name in plain(out).replace("\n", "")
+
+
+def test_ls_many_files_without_table(screen, files, monkeypatch):
+    monkeypatch.setattr(ui, "MAX_TABLE_ROWS", 2)
+    make().run_line("ls")
+    out = screen.readouterr().out
+    assert "名前" not in out and "5.2 KB" in out and "code.py" in out
+
+
 @pytest.mark.skipif(os.name == "nt", reason="実行権限とリンクはPOSIXのみ")
 def test_colors_by_kind(screen, files):
     (files / "run.sh").write_text("")
